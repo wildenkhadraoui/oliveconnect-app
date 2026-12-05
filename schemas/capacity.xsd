@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="capacityData"><xs:complexType><xs:sequence>
+    <xs:element name="capacity" minOccurs="1" maxOccurs="unbounded"><xs:complexType>
+      <xs:attribute name="mill" type="xs:string" use="required"/>
+      <xs:attribute name="capacityKg" type="xs:nonNegativeInteger" use="required"/>
+      <xs:attribute name="periodStart" type="xs:date" use="required"/>
+      <xs:attribute name="periodEnd" type="xs:date" use="required"/>
+    </xs:complexType></xs:element>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<referenceData generatedAt="2026-12-05T00:00:00Z">
+  <orchards><orchard id="EXT-1" name="Verger de démonstration" ownerEmail="farmer@example.test" latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali" treeCount="120"/></orchards>
+  <resources><resource kind="bin" code="BIN-01" name="Benne 01" capacityKg="1000" quantity="1"/></resources>
+</referenceData>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="campaignReport"><xs:complexType><xs:sequence>
+    <xs:element name="orchardCount" type="xs:nonNegativeInteger"/>
+    <xs:element name="harvestCount" type="xs:nonNegativeInteger"/>
+    <xs:element name="completedHarvestCount" type="xs:nonNegativeInteger"/>
+    <xs:element name="alertCount" type="xs:nonNegativeInteger"/>
+    <xs:element name="tourCount" type="xs:nonNegativeInteger"/>
+    <xs:element name="deliveredKg" type="xs:decimal"/>
+  </xs:sequence><xs:attribute name="generatedAt" type="xs:dateTime" use="optional"/></xs:complexType></xs:element>
+</xs:schema>

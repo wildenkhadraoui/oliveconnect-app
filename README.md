@@ -17,9 +17,9 @@ For a local preview only, set DEMO_MODE=1 in .env. This opens the interface as a
 
 ## Gemini assistant
 
-The backend calls Google's Gemini Developer API at `generativelanguage.googleapis.com`. The default model is `gemini-3.7-flash`; set `GEMINI_MODEL` to another model available to your key if needed. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), then set `GEMINI_API_KEY` in the server-side `.env`. The browser never receives the key. If it is missing or the provider returns an error or quota limit, the interface points to written help instead of inventing a response.
+The backend calls Google's Gemini Developer API at `generativelanguage.googleapis.com`. The default model is `gemini-3.8-flash`; set `GEMINI_MODEL` to another model available to your key if needed. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), then set `GEMINI_API_KEY` in the server-side `.env`. The browser never receives the key. If it is missing or the provider returns an error or quota limit, the interface points to written help instead of inventing a response.
 
-Google lists Gemini 3.7 Flash with free-tier input and output tokens, subject to account eligibility, rate limits, and change. Google's free-tier pricing page says submitted content may be used to improve Google products. The assistant therefore sends only role-level and aggregate OliveConnect context; users should avoid entering personal or confidential information in chat. See [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and [Gemini API quickstart](https://ai.google.dev/gemini-api/docs/get-started).
+Google lists Gemini 3.8 Flash with free-tier input and output tokens, subject to account eligibility, rate limits, and change. Google's free-tier pricing page says submitted content may be used to improve Google products. The assistant therefore sends only role-level and aggregate OliveConnect context; users should avoid entering personal or confidential information in chat. See [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and [Gemini API quickstart](https://ai.google.dev/gemini-api/docs/get-started).
 
 ## Architecture
 

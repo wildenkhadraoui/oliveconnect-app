@@ -1,0 +1,15 @@
+{
+  "configurations": [
+    {
+      "type": "debugpy",
+      "request": "launch",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "name": "OliveConnect",
+      "envFile": "${workspaceFolder}/.env",
+      "module": "backend.server",
+      "justMyCode": true
+    }
+  ],
+  "version": "0.2.0"
+}

@@ -13,11 +13,11 @@ OliveConnect is a responsive web application for an olive cooperative. It uses P
 
 The SQLite database is created in `data/oliveconnect.sqlite3`. No default account or password is shipped. Use HTTPS and set `COOKIE_SECURE=1` when deploying behind a TLS terminator. Keep `.env` and the SQLite file out of source control and backups that are shared publicly.
 
-For a local preview only, set DEMO_MODE=1 in .env. This opens the interface as a demo administrator without a login. The server refuses demo mode on non-localhost hosts. Set DEMO_MODE=0 before using real cooperative data or deploying.
+For a local preview as a visitor, leave DEMO_MODE=0 in .env; visitors can use public pages without signing in. Set DEMO_MODE=1 only for a local demo that opens automatically as the demo administrator. The server refuses demo mode on non-localhost hosts. Set DEMO_MODE=0 for account-based sign-in or before deploying.
 
 ## Gemini assistant
 
-The backend calls Google's Gemini Developer API at `generativelanguage.googleapis.com`. The default model is `gemini-3.8-flash`; set `GEMINI_MODEL` to another model available to your key if needed. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), then set `GEMINI_API_KEY` in the server-side `.env`. The browser never receives the key. If it is missing or the provider returns an error or quota limit, the interface points to written help instead of inventing a response.
+The backend calls Google's Gemini Developer API at `generativelanguage.googleapis.com`. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` to another model available to your key if needed. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), then set `GEMINI_API_KEY` in the server-side `.env`. The browser never receives the key. If it is missing or the provider returns an error or quota limit, the interface points to written help instead of inventing a response.
 
 Google lists Gemini 3.8 Flash with free-tier input and output tokens, subject to account eligibility, rate limits, and change. Google's free-tier pricing page says submitted content may be used to improve Google products. The assistant therefore sends only role-level and aggregate OliveConnect context; users should avoid entering personal or confidential information in chat. See [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and [Gemini API quickstart](https://ai.google.dev/gemini-api/docs/get-started).
 

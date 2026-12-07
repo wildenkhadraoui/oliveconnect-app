@@ -1,6 +1,19 @@
-import json, re, secrets, urllib.request, urllib.error, uuid
+import json, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from . import config, database, security, xml_service
+
+
+def _gemini_ssl_context():
+    context = ssl.create_default_context()
+    if context.cert_store_stats().get("x509_ca", 0):
+        return context
+    # MSYS2 Python can have an empty OpenSSL store even when its CA bundle is installed.
+    bundle = Path(sys.base_prefix).parent / "usr" / "ssl" / "cert.pem"
+    if os.name == "nt" and bundle.is_file():
+        return ssl.create_default_context(cafile=str(bundle))
+    return context
+
 
 class APIError(Exception):
     def __init__(self, status, message, details=None):
@@ -514,10 +527,11 @@ def handle(method,path,query,body,headers,user,token):
             contents=[{"role":"model" if x["role"]=="model" else "user","parts":[{"text":x["content"][:3000]}]} for x in hist]
         req=urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent",
             data=json.dumps({"systemInstruction":{"parts":[{"text":"Assistant d'aide OliveConnect. Réponds en français, explique le produit, n'invente pas de faits et n'effectue pas d'actions. Ne demande pas de secrets. Contexte autorisé : "+context}]},
-                             "contents":contents,"generationConfig":{"temperature":0.3,"maxOutputTokens":700}}).encode(),
+                             "contents":contents,"generationConfig":{"temperature":0.3,"maxOutputTokens":700,
+                             "thinkingConfig":{"thinkingLevel":"minimal"}}}).encode(),
             headers={"Content-Type":"application/json","x-goog-api-key":config.GEMINI_API_KEY},method="POST")
         try:
-            with urllib.request.urlopen(req,timeout=35) as resp:
+            with urllib.request.urlopen(req,timeout=60,context=_gemini_ssl_context()) as resp:
                 result=json.loads(resp.read(800000))
             parts=result.get("candidates",[{}])[0].get("content",{}).get("parts",[])
             answer="\n".join(x.get("text","") for x in parts if x.get("text")).strip()
@@ -535,7 +549,13 @@ def handle(method,path,query,body,headers,user,token):
             if e.code in (400,401,403):
                 raise APIError(502,"Gemini a refusé la requête. Vérifiez la clé GEMINI_API_KEY et le modèle configuré.")
             raise APIError(503,"Service Gemini temporairement indisponible. Consultez les pages d’aide écrite.")
-        except (urllib.error.URLError,TimeoutError,OSError):
+        except TimeoutError:
+            raise APIError(504,"Gemini met trop de temps à répondre. Réessayez dans un instant.")
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ssl.SSLCertVerificationError):
+                raise APIError(503,"Certificats TLS Python indisponibles. Installez ou configurez un certificat CA de confiance.")
+            raise APIError(503,"Connexion à Gemini indisponible. Réessayez plus tard ou consultez les pages d’aide écrite.")
+        except OSError:
             raise APIError(503,"Connexion à Gemini indisponible. Réessayez plus tard ou consultez les pages d’aide écrite.")
         except APIError:
             raise

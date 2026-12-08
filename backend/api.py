@@ -64,7 +64,11 @@ def visible_orchards(u):
         if not u: q+=" WHERE o.publicly_visible=1"
         elif u["role"]=="farmer": q+=" WHERE o.owner_id=? OR o.publicly_visible=1"
         q+=" ORDER BY o.name"
-        return rows(db.execute(q,(u["id"],) if u and u["role"]=="farmer" else ()).fetchall())
+        result=rows(db.execute(q,(u["id"],) if u and u["role"]=="farmer" else ()).fetchall())
+        if not u:
+            public_fields={"id","name","latitude","longitude","area_ha","variety","status","maturity_score"}
+            return [{key:value for key,value in item.items() if key in public_fields} for item in result]
+        return result
 def harvests(u):
     with database.connect() as db:
         q="""SELECT h.*,o.name orchard_name,u.name farmer_name,t.scheduled_date,t.status tour_status
@@ -144,6 +148,8 @@ def handle(method,path,query,body,headers,user,token):
         if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$",email): raise APIError(400,"Adresse e-mail invalide.")
         with database.connect() as db:
             if db.execute("SELECT 1 FROM users WHERE lower(email)=?",(email,)).fetchone(): raise APIError(409,"Adresse déjà utilisée.")
+            if db.execute("SELECT 1 FROM registration_requests WHERE lower(email)=? AND status='pending'",(email,)).fetchone():
+                raise APIError(409,"Une demande d’adhésion est déjà en attente pour cette adresse.")
             cur=db.execute("INSERT INTO registration_requests(name,email,phone,orchard_summary) VALUES(?,?,?,?)",
                            (name,email,txt(body,"phone",False,40),txt(body,"orchard_summary",True,1000)))
             notify_role(db,"admin","Demande d'adhésion",f"Nouvelle demande de {name}.","/accounts")

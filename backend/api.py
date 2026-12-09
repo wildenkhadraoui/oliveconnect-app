@@ -1,4 +1,4 @@
-import json, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
+import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from . import config, database, security, xml_service
@@ -69,7 +69,7 @@ def visible_orchards(u):
         default_optimal=float(default_row["value"]) if default_row else .72
         weather_role=bool(u and u["role"] in ("farmer","collection_manager","team_lead","admin"))
         public_fields={"id","name","latitude","longitude","area_ha","variety","status","maturity_score",
-                       "maturity_optimal","maturity_observed_at","harvest_status","harvest_date","plot_count","plot_area_ha"}
+                       "maturity_optimal","maturity_uses_variety_optimum","maturity_observed_at","harvest_status","harvest_date","plot_count","plot_area_ha","plots"}
         out=[]
         for item in result:
             oid=item["id"]
@@ -83,15 +83,22 @@ def visible_orchards(u):
             harvest=db.execute("SELECT status,desired_date FROM harvest_requests WHERE orchard_id=? AND status<>'cancelled' ORDER BY updated_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
             item["harvest_status"]=harvest["status"] if harvest else "not_scheduled"
             item["harvest_date"]=harvest["desired_date"] if harvest else None
-            plots=db.execute("SELECT COUNT(*) count,COALESCE(SUM(area_ha),0) area FROM plots WHERE orchard_id=?",(oid,)).fetchone()
-            item["plot_count"]=int(plots["count"])
-            item["plot_area_ha"]=float(plots["area"])
+            plot_rows=db.execute("SELECT id,code,area_ha,variety,tree_count,geometry_json FROM plots WHERE orchard_id=? ORDER BY code",(oid,)).fetchall()
+            item["plot_count"]=len(plot_rows)
+            item["plot_area_ha"]=sum(float(plot["area_ha"]) for plot in plot_rows)
+            item["plots"]=[]
+            for plot in plot_rows:
+                try: boundary=json.loads(plot["geometry_json"]) if plot["geometry_json"] else None
+                except (TypeError,ValueError): boundary=None
+                item["plots"].append({"id":plot["id"],"code":plot["code"],"area_ha":float(plot["area_ha"]),
+                                      "variety":plot["variety"],"tree_count":plot["tree_count"],"boundary":boundary})
             if weather_role:
                 weather=db.execute("SELECT rain_mm,temperature_c,observed_at FROM weather_measurements WHERE orchard_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
                 item["weather_rain_mm"]=weather["rain_mm"] if weather else None
                 item["weather_temperature_c"]=weather["temperature_c"] if weather else None
                 item["weather_observed_at"]=weather["observed_at"] if weather else None
             owner_is_self=bool(u and u["role"]=="farmer" and item["owner_id"]==u["id"])
+            item["is_mine"]=owner_is_self
             if not u or (u["role"]=="farmer" and not owner_is_self):
                 item={key:value for key,value in item.items() if key in public_fields}
             else:
@@ -267,12 +274,32 @@ def handle(method,path,query,body,headers,user,token):
             db.execute("UPDATE orchards SET status=?,publicly_visible=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,public,oid))
             audit(db,user,"update-status","orchard",oid,status)
             return {"id":oid,"status":status}
-        if path=="/api/staff" and method=="GET":
-            need(user,"collection_manager","admin")
-            role=query.get("role",["team_lead"])[0]
-            if role!="team_lead": raise APIError(400,"Profil de recherche invalide.")
-            with database.connect() as db:
-                return rows(db.execute("SELECT id,name FROM users WHERE role=? AND active=1 ORDER BY name",(role,)).fetchall())
+    if path=="/api/staff" and method=="GET":
+        need(user,"collection_manager","admin")
+        role=query.get("role",["team_lead"])[0]
+        if role!="team_lead": raise APIError(400,"Profil de recherche invalide.")
+        with database.connect() as db:
+            return rows(db.execute("SELECT id,name FROM users WHERE role=? AND active=1 ORDER BY name",(role,)).fetchall())
+    if len(p)==4 and p[1]=="plots" and p[3]=="boundary" and method=="PATCH":
+        need(user,"farmer"); plot_id=int(p[2]); raw_points=body.get("points")
+        if not isinstance(raw_points,list) or not 3<=len(raw_points)<=200:
+            raise APIError(400,"Une limite de parcelle doit contenir entre 3 et 200 points.")
+        points=[]
+        for pair in raw_points:
+            if not isinstance(pair,(list,tuple)) or len(pair)!=2:
+                raise APIError(400,"Chaque point doit contenir une latitude et une longitude.")
+            try: lat,lon=float(pair[0]),float(pair[1])
+            except (TypeError,ValueError): raise APIError(400,"Coordonnées de parcelle invalides.")
+            if not math.isfinite(lat) or not math.isfinite(lon) or not -90<=lat<=90 or not -180<=lon<=180:
+                raise APIError(400,"Coordonnées de parcelle hors limites.")
+            points.append([round(lat,7),round(lon,7)])
+        with database.connect() as db:
+            row=db.execute("SELECT p.id,p.code,o.owner_id FROM plots p JOIN orchards o ON o.id=p.orchard_id WHERE p.id=?",(plot_id,)).fetchone()
+            if not row or row["owner_id"]!=user["id"]: raise APIError(404,"Parcelle introuvable.")
+            geometry=json.dumps(points,separators=(",",":"))
+            db.execute("UPDATE plots SET geometry_json=? WHERE id=?",(geometry,plot_id))
+            audit(db,user,"set-boundary","plot",plot_id,f"{row['code']} · {len(points)} points")
+            return {"id":plot_id,"point_count":len(points)}
     if path=="/api/harvests" and method=="GET": need(user); return harvests(user)
     if path=="/api/harvests" and method=="POST":
         need(user,"farmer"); oid=int(body.get("orchard_id",0)); typ=body.get("harvest_type","planned")
@@ -639,9 +666,13 @@ def handle(method,path,query,body,headers,user,token):
                         area=float(plot.get("areaHa")) if plot is not None else values[2]
                         variety=plot.get("variety") if plot is not None else values[3]
                         trees=int(plot.get("treeCount","0")) if plot is not None else values[4]
+                        boundary=None
+                        if plot is not None:
+                            points=plot.findall("./boundary/point")
+                            if points: boundary=json.dumps([[round(float(point.get("latitude")),7),round(float(point.get("longitude")),7)] for point in points],separators=(",",":"))
                         plot_area+=area
-                        db.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count) VALUES(?,?,?,?,?) ON CONFLICT(orchard_id,code) DO UPDATE SET area_ha=excluded.area_ha,variety=excluded.variety,tree_count=excluded.tree_count",
-                                   (oid,code,area,variety,trees))
+                        db.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count,geometry_json) VALUES(?,?,?,?,?,?) ON CONFLICT(orchard_id,code) DO UPDATE SET area_ha=excluded.area_ha,variety=excluded.variety,tree_count=excluded.tree_count,geometry_json=COALESCE(excluded.geometry_json,plots.geometry_json)",
+                                   (oid,code,area,variety,trees,boundary))
                     if plot_area>values[2]+0.0001: raise APIError(400,"La surface des parcelles dépasse celle du verger.")
                     # Return the number of top-level orchard reference records; plots are nested details.
                     count+=1

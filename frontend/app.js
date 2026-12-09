@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const $ = (s, root=document) => root.querySelector(s);
-  const S = {user:null, csrf:'', demo:false, route:'home', cache:{}, chatId:localStorage.getItem('oc-chat-id')||'', chat:[], busy:false, registrationResult:null, map:null, mapMarkers:{}, mapPlaces:[], selectedMapId:null, mapLayers:{maturity:true,weather:false}, resourceRecords:[]};
+  const S = {user:null, csrf:'', demo:false, route:'home', cache:{}, chatId:localStorage.getItem('oc-chat-id')||'', chat:[], busy:false, registrationResult:null, map:null, mapMarkers:{}, mapShapes:{}, mapPlaces:[], selectedMapId:null, selectedPlotId:null, mapLayers:{maturity:true,weather:false}, mapBase:'satellite', mapBaseTiles:{}, mapDraw:{plotId:null,orchardId:null,points:[],preview:null,vertices:null}, resourceRecords:[]};
   const ROLES = {farmer:'Agriculteur',collection_manager:'Responsable de collecte',team_lead:'Chef d’équipe récolte',logistics_manager:'Responsable logistique',mill_manager:'Responsable du pressoir',admin:'Administrateur'};
   const NAV = {
     visitor:[['home','Accueil'],['map','Carte interactive'],['info','La coopérative'],['register','Adhésion'],['help','Aide']],
@@ -96,13 +96,21 @@
     if(act==='focus-orchard'){selectMapOrchard(btn.dataset.id);return}
     if(act==='map-layer'){
       const layer=btn.dataset.layer;S.mapLayers[layer]=!S.mapLayers[layer];btn.classList.toggle('active',S.mapLayers[layer]);
-      if(S.map)S.mapPlaces.forEach(p=>{const marker=S.mapMarkers[p.id];if(marker)marker.setIcon(mapMarkerIcon(p))});
+      if(S.map)S.mapPlaces.forEach(p=>{const marker=S.mapMarkers[p.id];if(marker)marker.setIcon(mapMarkerIcon(p));(S.mapShapes[p.id]||[]).forEach(shape=>styleMapShape(shape,p))});
       const detail=S.mapPlaces.find(p=>String(p.id)===String(S.selectedMapId));const pane=$('#map-detail');if(pane)pane.innerHTML=mapDetailMarkup(detail);
       if(layer==='weather'&&S.mapLayers.weather&&!S.mapPlaces.some(p=>p.weather_rain_mm!=null))toast('Aucun flux météo n’a encore été importé.',true);
       return;
     }
+    if(act==='map-base'){
+      const name=btn.dataset.base;if(S.map&&S.mapBaseTiles[name]){Object.values(S.mapBaseTiles).forEach(tile=>S.map.removeLayer(tile));S.mapBaseTiles[name].addTo(S.map);S.mapBase=name;document.querySelectorAll('[data-action="map-base"]').forEach(x=>x.classList.toggle('active',x.dataset.base===name));const label=$('#map-basemap-label');if(label)label.textContent=name==='satellite'?'Satellite · Esri World Imagery':'Plan · OpenStreetMap';const attribution=$('#map-attribution');if(attribution)attribution.textContent=name==='satellite'?'Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community':'© OpenStreetMap contributors'}
+      return;
+    }
     if(act==='map-home'){if(S.map)S.map.setView([34.74,10.76],10,{animate:true});return}
     if(act==='map-reset'){document.querySelectorAll('#map-filter-status,#map-filter-variety,#map-filter-maturity').forEach(x=>x.value='all');filterMapPlaces();return}
+    if(act==='draw-boundary'){startMapDrawing(btn);return}
+    if(act==='map-draw-undo'){S.mapDraw.points.pop();refreshMapDrawing();return}
+    if(act==='map-draw-cancel'){cancelMapDrawing();return}
+    if(act==='map-draw-save'){await saveMapDrawing();return}
     if(act==='logout'){try{await post('/api/auth/logout',{});S.user=null;S.csrf='';S.route='home';toast('Vous êtes déconnecté.');render()}catch(err){notifyError(err)}return}
     if(act==='reload'){render();return}
     if(act==='approve' || act==='reject'){openRegistrationReview(btn);return}
@@ -247,10 +255,10 @@
   async function mapView() {
     const weatherAccess=['farmer','collection_manager','team_lead','admin'].includes(S.user?.role);
     const filters='<label class="map-filter"><span>Statut de récolte</span><select id="map-filter-status" data-map-filter="status"><option value="all">Tous les statuts</option><option value="not_scheduled">Sans collecte</option><option value="pending_review">À examiner</option><option value="approved">Validée</option><option value="scheduled">Planifiée</option><option value="in_progress">En cours</option><option value="completed">Terminée</option></select></label><label class="map-filter"><span>Variété d’olive</span><select id="map-filter-variety" data-map-filter="variety"><option value="all">Toutes les variétés</option></select></label><label class="map-filter"><span>Maturité</span><select id="map-filter-maturity" data-map-filter="maturity"><option value="all">Tous les niveaux</option><option value="ready">Prête selon le seuil</option><option value="not-ready">Sous le seuil</option><option value="unknown">Non mesurée</option></select></label>';
-    const layers='<div class="map-layer-controls"><div class="eyebrow">COUCHES DE DONNÉES</div><button type="button" class="map-layer active" data-action="map-layer" data-layer="maturity"><span class="layer-symbol maturity-symbol">◉</span><span><b>Maturité</b><small>Mesures et seuil variétal</small></span><i>✓</i></button>'+(weatherAccess?'<button type="button" class="map-layer" data-action="map-layer" data-layer="weather"><span class="layer-symbol weather-symbol">☂</span><span><b>Météo</b><small>Dernier flux XML par verger</small></span><i></i></button>':'')+'</div>';
-    const detail='<article id="map-detail" class="map-detail"><div class="map-detail-empty"><span class="map-detail-icon">⌖</span><b>Choisissez un verger</b><small>Sa maturité, sa variété et le statut de sa récolte apparaîtront ici.</small></div></article>';
-    const html='<div class="map-intro-strip"><span class="map-live-dot"></span><div><b>Carte de la campagne</b><small>Les fiches se mettent à jour avec les mesures importées et les demandes de récolte.</small></div><span id="map-count" class="map-count-pill">Chargement…</span></div><div class="map-workbench"><aside class="map-sidebar"><section class="map-control-card"><div class="map-sidebar-title"><div><div class="eyebrow">EXPLORER</div><h2>Filtres</h2></div><button class="text-link" data-action="map-reset">Réinitialiser</button></div>'+filters+'</section>'+layers+detail+'<section class="map-orchards-panel"><div class="map-list-heading"><div><div class="eyebrow">VERGERS VISIBLES</div><h2>Liste des vergers</h2></div></div><div id="map-list" class="map-list" aria-live="polite"></div></section></aside><section class="map-main-panel"><div class="map-main-toolbar"><span><b>Région de Sfax</b><small>Fond OpenStreetMap · positions déclarées</small></span><button type="button" class="map-home-control" data-action="map-home" aria-label="Recentrer la carte">⌖ <span>Recentrer</span></button></div><div id="map" class="map-canvas" role="application" aria-label="Carte interactive des vergers"></div><div class="map-footer-line"><span class="map-live-dot"></span><span id="map-feedback" aria-live="polite">Cliquez sur un marqueur pour afficher sa fiche.</span><span class="map-attribution">© OpenStreetMap</span></div></section></div>';
-    return section('Carte des vergers','Touchez un verger pour consulter sa maturité, sa variété et le statut de récolte. Les emplacements privés restent cachés aux visiteurs.',html);
+    const layers='<section class="map-control-card map-layer-controls"><div class="eyebrow">LÉGENDE MATURITÉ</div><div class="maturity-legend"><span><i class="maturity-dot unmeasured"></i>Non mesurée</span><span><i class="maturity-dot growing"></i>En croissance</span><span><i class="maturity-dot approaching"></i>Approche du seuil</span><span><i class="maturity-dot ready"></i>Prête à récolter</span></div>'+(weatherAccess?'<button type="button" class="map-layer" data-action="map-layer" data-layer="weather"><span class="layer-symbol weather-symbol">☂</span><span><b>Météo</b><small>Dernière mesure importée en XML</small></span><i>✓</i></button>':'')+'</section>';
+    const detail='<article id="map-detail" class="map-detail"><div class="map-detail-empty"><span class="map-detail-icon">⌖</span><b>Choisissez une parcelle</b><small>Sa maturité, sa variété et le statut de récolte s’afficheront ici.</small></div></article>';
+    const html='<div class="map-intro-strip"><span class="map-live-dot"></span><div><b>La campagne, vue du terrain</b><small>Limites réelles des parcelles · couleur calculée sur la maturité mesurée</small></div><span id="map-count" class="map-count-pill">Chargement…</span></div><div class="map-workbench"><aside class="map-sidebar"><section class="map-control-card"><div class="map-sidebar-title"><div><div class="eyebrow">EXPLORER</div><h2>Filtrer la carte</h2></div><button class="text-link" data-action="map-reset">Tout effacer</button></div>'+filters+'</section>'+layers+detail+'<section class="map-orchards-panel"><div class="map-list-heading"><div><div class="eyebrow">EXPLOITATIONS</div><h2>Vergers visibles</h2></div></div><div id="map-list" class="map-list" aria-live="polite"></div></section></aside><section class="map-main-panel"><div class="map-main-toolbar"><div class="map-region-label"><span class="map-region-icon">⌖</span><span><b>Territoire de Sfax</b><small id="map-basemap-label">Satellite · Esri World Imagery</small></span></div><div class="map-toolbar-actions"><div class="map-base-switch" role="group" aria-label="Fond cartographique"><button type="button" class="active" data-action="map-base" data-base="satellite">Satellite</button><button type="button" data-action="map-base" data-base="street">Plan</button></div><button type="button" class="map-home-control" data-action="map-home" aria-label="Recentrer la carte">⌖</button></div></div><div id="map" class="map-canvas" role="application" aria-label="Carte satellite interactive des vergers"></div><div id="map-draw-toolbar" class="map-draw-toolbar" hidden></div><div class="map-footer-line"><span class="map-live-dot"></span><span id="map-feedback" aria-live="polite">Choisissez un verger ou une parcelle sur la carte.</span><span id="map-attribution" class="map-attribution">Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community</span></div></section></div>';
+    return section('Carte des vergers','Chaque parcelle prend la couleur de sa maturité. Touchez sa limite pour voir sa variété et l’état de la récolte.',html);
   }
   async function notificationsView() {
     const d=await get('/api/notifications');
@@ -309,28 +317,51 @@
   async function initMap() {
     const host=$('#map'); if(!host)return;
     try {
-      const places=await get('/api/map'); S.mapPlaces=places; S.selectedMapId=null; S.mapMarkers={};
+      const places=await get('/api/map'); S.mapPlaces=places; S.selectedMapId=null; S.selectedPlotId=null; S.mapMarkers={}; S.mapShapes={};
       const varieties=[...new Set(places.map(p=>p.variety).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
       const varietySelect=$('#map-filter-variety'); if(varietySelect)varietySelect.innerHTML='<option value="all">Toutes les variétés</option>'+varieties.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
       if(!window.L){host.innerHTML='<div class="map-fallback"><span class="map-fallback-icon">⌖</span><b>Fond cartographique indisponible</b><span>La liste reste consultable et filtrable ci-dessous.</span></div>';renderMapList();return}
       const map=L.map(host,{zoomControl:false,scrollWheelZoom:true}).setView([34.74,10.76],10);
       L.control.zoom({position:'topright'}).addTo(map);
-      const tiles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
-      tiles.on('tileerror',()=>{const note=$('#map-feedback');if(note)note.textContent='Le fond de carte est momentanément indisponible; la liste reste accessible.'});
+      const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community'});
+      const street=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+      S.mapBaseTiles={satellite,street};S.mapBase='satellite';satellite.addTo(map);
+      [satellite,street].forEach(tile=>tile.on('tileerror',()=>{const note=$('#map-feedback');if(note)note.textContent='Le fond satellite ne répond pas. Essayez le plan; la liste reste accessible.'}));
       S.map=map;
       const coords=[];
       places.forEach(p=>{
-        if(p.latitude==null||p.longitude==null)return;
-        const marker=L.marker([p.latitude,p.longitude],{icon:mapMarkerIcon(p),title:p.name,alt:'Verger '+p.name,keyboard:true}).addTo(map);
-        marker.on('click',()=>selectMapOrchard(p.id,false));
-        S.mapMarkers[p.id]=marker; coords.push([p.latitude,p.longitude]);
+        const shapes=[];
+        (p.plots||[]).forEach(plot=>{
+          if(!Array.isArray(plot.boundary)||plot.boundary.length<3)return;
+          const layer=L.polygon(plot.boundary,{...mapShapeStyle(p,plot),smoothFactor:0.7}).addTo(map);
+          layer.bindTooltip(esc(plot.code)+' · '+(p.maturity_score==null?'—':Math.round(Number(p.maturity_score)*100)+'%'),{permanent:true,direction:'center',className:'parcel-label',opacity:.95});
+          layer.on('click',()=>selectMapPlot(p.id,plot.id));shapes.push({plotId:plot.id,layer});
+          plot.boundary.forEach(point=>coords.push(point));
+        });
+        S.mapShapes[p.id]=shapes;
+        const hasUnmappedPlot=(p.plots||[]).some(plot=>!Array.isArray(plot.boundary)||plot.boundary.length<3);
+        if(p.latitude!=null&&p.longitude!=null&&(!shapes.length||hasUnmappedPlot)){
+          const marker=L.marker([p.latitude,p.longitude],{icon:mapMarkerIcon(p),title:p.name,alt:'Verger '+p.name,keyboard:true}).addTo(map);
+          marker.on('click',()=>selectMapOrchard(p.id,false));S.mapMarkers[p.id]=marker;coords.push([p.latitude,p.longitude]);
+        }
       });
-      if(coords.length>1)map.fitBounds(coords,{padding:[45,45],maxZoom:12});else if(coords.length===1)map.setView(coords[0],13);
+      map.on('click',e=>{if(!S.mapDraw.plotId)return;S.mapDraw.points.push([Number(e.latlng.lat.toFixed(7)),Number(e.latlng.lng.toFixed(7))]);refreshMapDrawing()});
+      if(coords.length>1)map.fitBounds(coords,{padding:[48,48],maxZoom:16});else if(coords.length===1)map.setView(coords[0],15);
       renderMapList();filterMapPlaces();
     }catch(e){host.innerHTML='<div class="map-fallback">'+esc(e.message)+'</div>'}
   }
 
   function mapHarvestStatus(p){return statusLabel[p.harvest_status]||'Aucune collecte'}
+  function mapMaturityColor(p){
+    if(p.maturity_score==null)return '#aeb9a7';
+    const score=Number(p.maturity_score),threshold=Number(p.maturity_optimal??.72),ratio=threshold>0?score/threshold:score;
+    if(ratio>=1)return '#ff8152';if(ratio>=.86)return '#efbf4f';if(ratio>=.62)return '#a7cd61';return '#41a676';
+  }
+  function mapShapeStyle(p,plot){
+    const selected=String(S.selectedMapId)===String(p.id)&&String(S.selectedPlotId)===String(plot.id),readyColor=mapMaturityColor(p);
+    return {color:selected?'#ffffff':readyColor,weight:selected?4:2,opacity:.98,fillColor:S.mapLayers.maturity?readyColor:'#b9c7ad',fillOpacity:selected ? .55 : .42,dashArray:p.maturity_score==null?'5 5':null};
+  }
+  function styleMapShape(shape,p){const plot=(p.plots||[]).find(x=>String(x.id)===String(shape.plotId));if(plot)shape.layer.setStyle(mapShapeStyle(p,plot))}
   function mapMarkerIcon(p){
     const status=['pending_review','approved','scheduled','in_progress','completed'].includes(p.harvest_status)?p.harvest_status:(p.status==='attention'?'attention':'not_scheduled');
     const maturity=p.maturity_score==null?'—':Math.round(Number(p.maturity_score)*100)+'%';
@@ -346,7 +377,7 @@
       const pStatus=p.harvest_status||'not_scheduled';
       if(status!=='all'&&pStatus!==status)return false;
       if(variety!=='all'&&p.variety!==variety)return false;
-      const has=p.maturity_score!=null, ready=has&&Number(p.maturity_score)>=Number(p.maturity_optimal||.72);
+      const has=p.maturity_score!=null, ready=has&&Number(p.maturity_score)>=Number(p.maturity_optimal??.72);
       if(maturity==='ready'&&!ready||maturity==='not-ready'&&(!has||ready)||maturity==='unknown'&&has)return false;
       return true;
     });
@@ -356,25 +387,57 @@
     const visible=mapFilteredPlaces();
     list.innerHTML=visible.length?visible.map(p=>'<button type="button" class="map-result '+(String(S.selectedMapId)===String(p.id)?'selected':'')+'" data-action="focus-orchard" data-id="'+esc(p.id)+'"><span class="map-result-dot status-'+esc(p.harvest_status||'not_scheduled')+'"></span><span class="map-result-text"><b>'+esc(p.name)+'</b><small>'+esc(p.variety||'Variété non précisée')+' · '+esc(mapHarvestStatus(p))+'</small></span><span class="map-result-maturity">'+(p.maturity_score==null?'—':Math.round(Number(p.maturity_score)*100)+'%')+'</span><span class="map-result-arrow">↗</span></button>').join(''):'<div class="map-empty-state"><span>⌖</span><b>'+(S.mapPlaces.length?'Aucun verger ne correspond':'Aucun verger partagé pour le moment')+'</b><small>'+(S.mapPlaces.length?'Modifiez vos filtres pour revoir les résultats.':'Les vergers partagés apparaîtront ici après publication par la coopérative.')+'</small></div>';
   }
-  function mapDetailMarkup(p){
+  function mapDetailMarkup(p,plot=null){
     if(!p)return '<div class="map-detail-empty"><span class="map-detail-icon">⌖</span><b>Choisissez un verger</b><small>Sa maturité, sa variété et le statut de sa récolte apparaîtront ici.</small></div>';
-    const score=p.maturity_score==null?null:Math.round(Number(p.maturity_score)*100), optimum=Math.round(Number(p.maturity_optimal||.72)*100);
+    plot=plot||(p.plots||[]).find(x=>String(x.id)===String(S.selectedPlotId))||null;
+    const score=p.maturity_score==null?null:Math.round(Number(p.maturity_score)*100), optimum=Math.round(Number(p.maturity_optimal??.72)*100);
     const weather=S.mapLayers.weather?'<div class="map-weather-detail"><span>☂</span><div><b>'+(p.weather_rain_mm==null?'Aucune mesure météo importée':esc(num(p.weather_rain_mm))+' mm de pluie · '+esc(num(p.weather_temperature_c))+'°C')+'</b><small>'+(p.weather_observed_at?'Dernier relevé · '+esc(p.weather_observed_at.replace('T',' ').slice(0,16)):'Flux météo XML en attente')+'</small></div></div>':'';
-    const canUpdate=['team_lead','collection_manager','admin'].includes(S.user?.role);
-    const next=p.status==='in_progress'?'completed':p.status==='completed'?'available':'in_progress';
-    return '<div class="map-detail-head"><div><div class="eyebrow">FICHE DU VERGER</div><h3>'+esc(p.name)+'</h3></div><span class="map-detail-orchard-mark">♧</span></div><div class="map-status-line"><span class="map-result-dot status-'+esc(p.harvest_status||'not_scheduled')+'"></span><span><small>STATUT DE LA RÉCOLTE</small><b>'+esc(mapHarvestStatus(p))+'</b></span></div><div class="map-detail-grid"><div><small>VARIÉTÉ</small><b>'+esc(p.variety||'Non précisée')+'</b></div><div><small>DATE SOUHAITÉE</small><b>'+esc(p.harvest_date?frdate(p.harvest_date):'—')+'</b></div><div><small>SUPERFICIE</small><b>'+num(p.area_ha)+' ha</b></div><div><small>PARCELLES</small><b>'+num(p.plot_count||0)+'</b></div></div><div class="maturity-meter"><div class="maturity-meter-head"><span><small>MATURITÉ</small><b>'+(score==null?'Non mesurée':score+'%')+'</b></span><span><small>SEUIL '+(p.maturity_uses_variety_optimum?'VARIÉTAL':'COOPÉRATIF')+'</small><b>'+optimum+'%</b></span></div><div class="maturity-track"><i style="width:'+(score==null?0:Math.max(0,Math.min(100,score)))+'%"></i><em style="left:'+optimum+'%"></em></div><small>'+(p.maturity_observed_at?'Mesurée le '+esc(p.maturity_observed_at.replace('T',' ').slice(0,16)):'Aucune mesure de maturité reçue')+'</small></div>'+weather+(canUpdate?'<button class="btn small map-status-action" data-action="orchard-status" data-id="'+esc(p.id)+'" data-status="'+next+'">Mettre à jour le statut du verger</button>':'');
+    const canDraw=S.user?.role==='farmer'&&p.is_mine, selectedPlot=plot?'<div class="selected-plot-card"><div class="eyebrow">PARCELLE SÉLECTIONNÉE</div><b>'+esc(plot.code)+' · '+esc(plot.variety||p.variety||'Variété non précisée')+'</b><small>'+num(plot.area_ha)+' ha · '+num(plot.tree_count||0)+' oliviers · '+(Array.isArray(plot.boundary)&&plot.boundary.length>=3?'limite dessinée':'limite non renseignée')+'</small></div>':'';
+    const drawTools=canDraw&&(p.plots||[]).length?'<div class="plot-edit-list"><div class="eyebrow">LIMITES DES PARCELLES</div>'+(p.plots||[]).map(x=>'<button type="button" class="plot-edit-button" data-action="draw-boundary" data-id="'+esc(x.id)+'" data-orchard="'+esc(p.id)+'"><span><b>'+esc(x.code)+'</b><small>'+(Array.isArray(x.boundary)&&x.boundary.length>=3?'Modifier la limite':'Tracer sur la carte')+'</small></span><i>↗</i></button>').join('')+'<small class="map-private-note">Les limites sont placées par vos soins; aucune frontière n’est inventée.</small></div>':'';
+    return '<div class="map-detail-head"><div><div class="eyebrow">FICHE DU VERGER</div><h3>'+esc(p.name)+'</h3></div><span class="map-detail-orchard-mark">♧</span></div>'+selectedPlot+'<div class="map-status-line"><span class="map-result-dot status-'+esc(p.harvest_status||'not_scheduled')+'"></span><span><small>STATUT DE LA RÉCOLTE</small><b>'+esc(mapHarvestStatus(p))+'</b></span></div><div class="map-detail-grid"><div><small>VARIÉTÉ</small><b>'+esc(plot?.variety||p.variety||'Non précisée')+'</b></div><div><small>DATE SOUHAITÉE</small><b>'+esc(p.harvest_date?frdate(p.harvest_date):'—')+'</b></div><div><small>SUPERFICIE</small><b>'+num(plot?.area_ha??p.area_ha)+' ha</b></div><div><small>PARCELLES</small><b>'+num(p.plot_count||0)+'</b></div></div><div class="maturity-meter"><div class="maturity-meter-head"><span><small>MATURITÉ MESURÉE</small><b>'+(score==null?'Non mesurée':score+'%')+'</b></span><span><small>SEUIL '+(p.maturity_uses_variety_optimum?'VARIÉTAL':'COOPÉRATIF')+'</small><b>'+optimum+'%</b></span></div><div class="maturity-track"><i style="width:'+(score==null?0:Math.max(0,Math.min(100,score)))+'%;background:'+mapMaturityColor(p)+'"></i><em style="left:'+optimum+'%"></em></div><small>'+(p.maturity_observed_at?'Mesurée le '+esc(p.maturity_observed_at.replace('T',' ').slice(0,16)):'Aucune mesure de maturité reçue')+'</small></div>'+weather+drawTools;
   }
   function selectMapOrchard(id,center=true){
     const place=S.mapPlaces.find(p=>String(p.id)===String(id));if(!place)return;
-    S.selectedMapId=place.id;
+    S.selectedMapId=place.id;S.selectedPlotId=null;
     const detail=$('#map-detail');if(detail)detail.innerHTML=mapDetailMarkup(place);
-    const marker=S.mapMarkers[place.id];if(marker){marker.setIcon(mapMarkerIcon(place));if(center&&S.map)S.map.setView(marker.getLatLng(),14,{animate:true})}
+    const marker=S.mapMarkers[place.id];if(marker){marker.setIcon(mapMarkerIcon(place));if(center&&S.map)S.map.setView(marker.getLatLng(),15,{animate:true})}
+    (S.mapShapes[place.id]||[]).forEach(shape=>styleMapShape(shape,place));
+    const coordinates=(place.plots||[]).flatMap(plot=>plot.boundary||[]);if(center&&coordinates.length>0&&S.map)S.map.fitBounds(L.latLngBounds(coordinates),{padding:[80,80],maxZoom:17,animate:true});
     renderMapList();
     const note=$('#map-feedback');if(note)note.textContent='Fiche affichée · '+place.name;
+  }
+  function selectMapPlot(id,plotId){
+    const place=S.mapPlaces.find(p=>String(p.id)===String(id)),plot=place?.plots?.find(x=>String(x.id)===String(plotId));if(!place||!plot)return;
+    S.selectedMapId=place.id;S.selectedPlotId=plot.id;const detail=$('#map-detail');if(detail)detail.innerHTML=mapDetailMarkup(place,plot);
+    (S.mapShapes[place.id]||[]).forEach(shape=>styleMapShape(shape,place));
+    if(S.map&&plot.boundary?.length>=3)S.map.fitBounds(L.latLngBounds(plot.boundary),{padding:[90,90],maxZoom:19,animate:true});
+    renderMapList();const note=$('#map-feedback');if(note)note.textContent='Parcelle '+plot.code+' · '+place.name;
+  }
+  function startMapDrawing(btn){
+    if(!S.map||S.user?.role!=='farmer')return;
+    const orchardId=btn.dataset.orchard,plotId=Number(btn.dataset.id);if(!S.mapPlaces.some(p=>String(p.id)===String(orchardId)&&p.is_mine))return;
+    S.mapDraw={plotId,orchardId,points:[],preview:L.layerGroup().addTo(S.map),vertices:null};S.map.getContainer().classList.add('drawing-boundary');
+    const bar=$('#map-draw-toolbar');if(bar){bar.hidden=false;refreshMapDrawing()}
+    const note=$('#map-feedback');if(note)note.textContent='Mode tracé · cliquez sur la carte pour placer les sommets de la limite.';
+  }
+  function refreshMapDrawing(){
+    const draw=S.mapDraw;if(!draw.preview||!S.map)return;draw.preview.clearLayers();const pts=draw.points;
+    if(pts.length>=3)L.polygon(pts,{color:'#f7f8e7',weight:3,dashArray:'8 6',fillColor:'#b5de58',fillOpacity:.2,interactive:false}).addTo(draw.preview);
+    else if(pts.length>=2)L.polyline(pts,{color:'#f7f8e7',weight:3,dashArray:'8 6',interactive:false}).addTo(draw.preview);
+    pts.forEach((point,index)=>L.circleMarker(point,{radius:index===0?7:5,color:'#fff',weight:2,fillColor:'#a9d442',fillOpacity:1,interactive:false}).addTo(draw.preview));
+    const bar=$('#map-draw-toolbar');if(bar)bar.innerHTML='<div class="map-draw-instructions"><span class="draw-crosshair">＋</span><span><b>Tracer la limite de la parcelle</b><small>'+pts.length+' sommet'+(pts.length===1?'':'s')+' placé'+(pts.length===1?'':'s')+' · cliquez sur le satellite pour continuer</small></span></div><div class="map-draw-actions"><button type="button" class="btn ghost" data-action="map-draw-undo" '+(!pts.length?'disabled':'')+'>Annuler le dernier point</button><button type="button" class="btn ghost" data-action="map-draw-cancel">Quitter</button><button type="button" class="btn primary" data-action="map-draw-save" '+(pts.length<3?'disabled':'')+'>Enregistrer la limite</button></div>';
+  }
+  function cancelMapDrawing(){
+    if(S.mapDraw.preview&&S.map)S.map.removeLayer(S.mapDraw.preview);S.mapDraw={plotId:null,orchardId:null,points:[],preview:null,vertices:null};S.map?.getContainer().classList.remove('drawing-boundary');const bar=$('#map-draw-toolbar');if(bar){bar.hidden=true;bar.innerHTML=''}
+  }
+  async function saveMapDrawing(){
+    if(!S.mapDraw.plotId||S.mapDraw.points.length<3)return;
+    const {plotId,orchardId,points}=S.mapDraw;try{await patch('/api/plots/'+encodeURIComponent(plotId)+'/boundary',{points});cancelMapDrawing();S.cache={};S.route='map';await render();toast('Limite de parcelle enregistrée.')}catch(e){notifyError(e)}
   }
   function filterMapPlaces(){
     const visible=mapFilteredPlaces(), allowed=new Set(visible.map(p=>String(p.id)));
     Object.entries(S.mapMarkers).forEach(([id,marker])=>{const show=allowed.has(String(id));marker.setOpacity(show?1:0);const el=marker.getElement();if(el)el.style.display=show?'':'none'});
+    Object.entries(S.mapShapes).forEach(([id,shapes])=>shapes.forEach(shape=>{const show=allowed.has(String(id));if(show&&!S.map.hasLayer(shape.layer))shape.layer.addTo(S.map);else if(!show&&S.map.hasLayer(shape.layer))S.map.removeLayer(shape.layer)}));
     const count=$('#map-count');if(count)count.textContent=visible.length+' / '+S.mapPlaces.length+' verger'+(S.mapPlaces.length===1?'':'s');
     renderMapList();
   }

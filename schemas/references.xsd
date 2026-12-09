@@ -3,6 +3,8 @@
   <xs:simpleType name="positiveDecimal"><xs:restriction base="xs:decimal"><xs:minExclusive value="0"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="nonNegativeDecimal"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="maturityRatio"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/><xs:maxInclusive value="1"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="latitude"><xs:restriction base="xs:decimal"><xs:minInclusive value="-90"/><xs:maxInclusive value="90"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="longitude"><xs:restriction base="xs:decimal"><xs:minInclusive value="-180"/><xs:maxInclusive value="180"/></xs:restriction></xs:simpleType>
   <xs:simpleType name="resourceState"><xs:restriction base="xs:string"><xs:enumeration value="available"/><xs:enumeration value="unavailable"/><xs:enumeration value="maintenance"/></xs:restriction></xs:simpleType>
   <xs:element name="referenceData"><xs:complexType><xs:sequence>
     <xs:element name="varieties" minOccurs="0"><xs:complexType><xs:sequence>
@@ -15,6 +17,12 @@
       <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence>
         <xs:element name="plots" minOccurs="0"><xs:complexType><xs:sequence>
           <xs:element name="plot" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+            <xs:sequence><xs:element name="boundary" minOccurs="0"><xs:complexType><xs:sequence>
+              <xs:element name="point" minOccurs="3" maxOccurs="200"><xs:complexType>
+                <xs:attribute name="latitude" type="latitude" use="required"/>
+                <xs:attribute name="longitude" type="longitude" use="required"/>
+              </xs:complexType></xs:element>
+            </xs:sequence></xs:complexType></xs:element></xs:sequence>
             <xs:attribute name="number" type="xs:string" use="required"/>
             <xs:attribute name="areaHa" type="positiveDecimal" use="required"/>
             <xs:attribute name="variety" type="xs:string" use="required"/>

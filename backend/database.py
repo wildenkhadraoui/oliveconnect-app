@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS orchards (
 CREATE TABLE IF NOT EXISTS plots (
  id INTEGER PRIMARY KEY, orchard_id INTEGER NOT NULL REFERENCES orchards(id) ON DELETE CASCADE,
  code TEXT NOT NULL, area_ha REAL NOT NULL CHECK(area_ha > 0), variety TEXT NOT NULL,
- tree_count INTEGER NOT NULL DEFAULT 0 CHECK(tree_count >= 0), UNIQUE(orchard_id,code)
+ tree_count INTEGER NOT NULL DEFAULT 0 CHECK(tree_count >= 0), geometry_json TEXT,
+ UNIQUE(orchard_id,code)
 );
 CREATE TABLE IF NOT EXISTS olive_varieties (
  name TEXT PRIMARY KEY, optimal_maturity REAL NOT NULL CHECK(optimal_maturity BETWEEN 0 AND 1),
@@ -165,6 +166,7 @@ def initialize():
         migrations = {
             "tours": {"started_at": "TEXT", "completed_at": "TEXT"},
             "resources": {"availability_start": "TEXT", "availability_end": "TEXT"},
+            "plots": {"geometry_json": "TEXT"},
         }
         for table, columns in migrations.items():
             present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}

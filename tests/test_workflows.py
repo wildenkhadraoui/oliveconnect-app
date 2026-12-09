@@ -171,7 +171,12 @@ class WorkflowTests(unittest.TestCase):
         admin = self.users["admin"]
         xml = """<referenceData><orchards><orchard name="XML Grove"
         ownerEmail="farmer@example.test" latitude="34.73" longitude="10.76"
-        areaHa="2.5" variety="Chemlali" treeCount="90"/></orchards></referenceData>"""
+        areaHa="2.5" variety="Chemlali" treeCount="90"><plots><plot number="P1"
+        areaHa="2.5" variety="Chemlali" treeCount="90"><boundary>
+        <point latitude="34.7300" longitude="10.7600"/>
+        <point latitude="34.7310" longitude="10.7600"/>
+        <point latitude="34.7310" longitude="10.7610"/>
+        </boundary></plot></plots></orchard></orchards></referenceData>"""
         valid = self.call("POST", "/api/xml/validate", {
             "kind": "references", "xml": xml, "filename": "references.xml"
         }, admin)
@@ -180,6 +185,9 @@ class WorkflowTests(unittest.TestCase):
             "kind": "references", "xml": xml, "filename": "references.xml"
         }, admin)
         self.assertEqual(imported["imported"], 1)
+        with database.connect() as db:
+            points = json.loads(db.execute("SELECT geometry_json FROM plots WHERE code='P1'").fetchone()["geometry_json"])
+            self.assertEqual(len(points), 3)
         with self.assertRaises(api.APIError) as invalid:
             self.call("POST", "/api/xml/validate", {
                 "kind": "references", "xml": "<wrong/>"
@@ -192,6 +200,22 @@ class WorkflowTests(unittest.TestCase):
         report = self.call("POST", "/api/xml/export/report", {}, admin)
         self.assertEqual(report["filename"], "campaign-report.xml")
         self.assertIn("<campaignReport", report["xml"])
+
+    def test_farmer_can_draw_only_owned_plot_boundaries(self):
+        orchard = self.add_orchard("farmer", "Boundary Grove")
+        with database.connect() as db:
+            plot_id = db.execute("SELECT id FROM plots WHERE orchard_id=?", (orchard["id"],)).fetchone()["id"]
+        points = [[34.73, 10.76], [34.731, 10.76], [34.731, 10.761], [34.73, 10.761]]
+        saved = self.call("PATCH", f"/api/plots/{plot_id}/boundary", {"points": points}, self.users["farmer"])
+        self.assertEqual(saved["point_count"], 4)
+        own = next(x for x in self.call("GET", "/api/orchards", user=self.users["farmer"]) if x["id"] == orchard["id"])
+        self.assertEqual(own["plots"][0]["boundary"], points)
+        with self.assertRaises(api.APIError) as forbidden:
+            self.call("PATCH", f"/api/plots/{plot_id}/boundary", {"points": points}, self.users["farmer2"])
+        self.assertEqual(forbidden.exception.status, 404)
+        with self.assertRaises(api.APIError) as too_small:
+            self.call("PATCH", f"/api/plots/{plot_id}/boundary", {"points": points[:2]}, self.users["farmer"])
+        self.assertEqual(too_small.exception.status, 400)
 
     def test_resource_xml_export_and_import_round_trip(self):
         resource = self.call("POST", "/api/resources", {
@@ -243,6 +267,7 @@ class WorkflowTests(unittest.TestCase):
             db.execute("INSERT INTO olive_varieties(name,optimal_maturity) VALUES('Chemlali',0.84)")
             db.execute("INSERT INTO maturity_measurements(orchard_id,score,observed_at,source) VALUES(?,?,?,'test')",
                        (orchard["id"], 0.88, "2026-12-08T08:00:00+00:00"))
+            db.execute("UPDATE plots SET geometry_json=? WHERE orchard_id=?", (json.dumps([[34.73, 10.76], [34.731, 10.76], [34.731, 10.761]]), orchard["id"]))
         self.call("POST", "/api/harvests", {
             "orchard_id": orchard["id"], "harvest_type": "planned",
             "desired_date": (date.today() + timedelta(days=2)).isoformat(), "estimated_kg": 700,
@@ -251,7 +276,9 @@ class WorkflowTests(unittest.TestCase):
         place = next(x for x in visible if x["id"] == orchard["id"])
         self.assertEqual(place["maturity_score"], 0.88)
         self.assertEqual(place["maturity_optimal"], 0.84)
+        self.assertTrue(place["maturity_uses_variety_optimum"])
         self.assertEqual(place["harvest_status"], "pending_review")
+        self.assertEqual(len(place["plots"][0]["boundary"]), 3)
         self.assertNotIn("owner_name", place)
 
     def test_gemini_server_request_and_quota_handling(self):

@@ -1,5 +1,7 @@
 # Use-case traceability
 
+For a separate seeded demo database, example XML payloads, actor logins, and step-by-step nominal/alternative checks for all 41 cases, see [test-cases-et-donnees.md](test-cases-et-donnees.md).
+
 The 41 cases below combine the 40 individual case PDFs with “Affecter les ressources à une tournée,” which appears in the UML/analysis/iteration plan but has no separate case PDF.
 
 | # | Use case | Main actor | App screen/API | Status and implementation notes |

@@ -259,6 +259,13 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(api.APIError) as self_change:
             self.call("PATCH", f"/api/users/{self.users['admin']['id']}", {"active": False}, self.users["admin"])
         self.assertEqual(self_change.exception.status, 409)
+        restored = self.call("PATCH", f"/api/users/{target['id']}", {
+            "role": "team_lead", "active": True
+        }, self.users["admin"])
+        self.assertEqual(restored, {"id": target["id"], "role": "team_lead", "active": True})
+        with database.connect() as db:
+            row = db.execute("SELECT role,active FROM users WHERE id=?", (target["id"],)).fetchone()
+            self.assertEqual((row["role"], row["active"]), ("team_lead", 1))
 
     def test_public_map_shows_maturity_and_harvest_without_farmer_identity(self):
         orchard = self.add_orchard("farmer", "Public Grove")

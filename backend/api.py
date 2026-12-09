@@ -1,4 +1,5 @@
-import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
+import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid, sqlite3
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from . import config, database, security, xml_service
@@ -49,6 +50,37 @@ def notify_role(db,role,title,body,link=""):
 def audit(db,u,action,entity,eid=None,detail=""):
     db.execute("INSERT INTO audit_log(actor_id,action,entity,entity_id,detail) VALUES(?,?,?,?,?)",
                (u["id"] if u else None,action,entity,eid,detail[:500]))
+def harvest_history(db,hid,user,status,note=""):
+    db.execute("INSERT INTO harvest_history(harvest_id,actor_id,status,note) VALUES(?,?,?,?)",
+               (hid,user["id"] if user else None,status,note[:800]))
+def alert_history(db,aid,user,status,note=""):
+    db.execute("INSERT INTO alert_history(alert_id,actor_id,status,note) VALUES(?,?,?,?)",
+               (aid,user["id"] if user else None,status,note[:800]))
+def record_generated_xml(db,user,kind,filename,root):
+    xml=xml_service.serialize_xml(root)
+    try:
+        xml_service.validate_xml(kind,xml)
+    except ValueError as exc:
+        raise APIError(500,"Le document XML généré n'est pas conforme au XSD : "+str(exc))
+    db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Document métier conforme au XSD.',?)",
+               (kind,filename,user["id"] if user else None))
+    return xml
+def log_xml_import_failure(kind,filename,message,user,payload,retry_of=None):
+    with database.connect() as db:
+        db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload,retry_of) VALUES('import',?,?,'rejected',?,?,?,?)",
+                   (kind,filename,message[:1000],user["id"],payload,retry_of))
+@contextmanager
+def xml_import_transaction(kind,filename,user,payload,retry_of=None):
+    try:
+        with database.connect() as db:
+            yield db
+    except APIError as exc:
+        log_xml_import_failure(kind,filename,str(exc),user,payload,retry_of)
+        raise
+    except (ValueError,sqlite3.IntegrityError) as exc:
+        message="Import XML rejeté : "+str(exc)
+        log_xml_import_failure(kind,filename,message,user,payload,retry_of)
+        raise APIError(400,message) from exc
 def need(u,*roles):
     security.require_user(u)
     if roles and u["role"] not in roles: raise APIError(403,"Votre profil ne permet pas cette action.")
@@ -88,10 +120,15 @@ def visible_orchards(u):
             item["plot_area_ha"]=sum(float(plot["area_ha"]) for plot in plot_rows)
             item["plots"]=[]
             for plot in plot_rows:
-                try: boundary=json.loads(plot["geometry_json"]) if plot["geometry_json"] else None
-                except (TypeError,ValueError): boundary=None
+                try: boundary=json.loads(plot["geometry_json"]) if plot["geometry_json"] else []
+                except (TypeError,ValueError): boundary=[]
                 item["plots"].append({"id":plot["id"],"code":plot["code"],"area_ha":float(plot["area_ha"]),
                                       "variety":plot["variety"],"tree_count":plot["tree_count"],"boundary":boundary})
+            item["can_update_status"]=bool(u and u["role"]=="team_lead" and db.execute(
+                """SELECT 1 FROM tours t JOIN tour_harvests th ON th.tour_id=t.id
+                   JOIN harvest_requests h ON h.id=th.harvest_id
+                   WHERE t.lead_user_id=? AND t.status='in_progress' AND h.orchard_id=? LIMIT 1""",
+                (u["id"],oid)).fetchone())
             if weather_role:
                 weather=db.execute("SELECT rain_mm,temperature_c,observed_at FROM weather_measurements WHERE orchard_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
                 item["weather_rain_mm"]=weather["rain_mm"] if weather else None
@@ -121,7 +158,17 @@ def alerts(u):
              JOIN orchards o ON o.id=a.orchard_id JOIN users u ON u.id=a.owner_id"""
         if u["role"]=="farmer": q+=" WHERE a.owner_id=?"; args=(u["id"],)
         else: need(u,"collection_manager","admin"); args=()
-        return rows(db.execute(q+" ORDER BY a.created_at DESC",args).fetchall())
+        result=rows(db.execute(q+" ORDER BY a.created_at DESC,a.id DESC",args).fetchall())
+        for item in result:
+            weather=db.execute("SELECT rain_mm,temperature_c,observed_at FROM weather_measurements WHERE orchard_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",
+                                (item["orchard_id"],)).fetchone()
+            item["weather_rain_mm"]=weather["rain_mm"] if weather else None
+            item["weather_temperature_c"]=weather["temperature_c"] if weather else None
+            item["weather_observed_at"]=weather["observed_at"] if weather else None
+            item["history"]=rows(db.execute("""SELECT ah.status,ah.note,ah.created_at,u.name actor_name
+                FROM alert_history ah LEFT JOIN users u ON u.id=ah.actor_id WHERE ah.alert_id=? ORDER BY ah.id""",
+                (item["id"],)).fetchall())
+        return result
 def tours(u):
     need(u)
     with database.connect() as db:
@@ -219,35 +266,54 @@ def handle(method,path,query,body,headers,user,token):
                 "csrf":user["csrf_token"] if user else "", "demo":config.DEMO_MODE}
     if path=="/api/auth/login" and method=="POST":
         email=txt(body,"email",limit=254).lower(); password=txt(body,"password",limit=200)
+        failure=None
         with database.connect() as db:
             r=db.execute("SELECT * FROM users WHERE lower(email)=?",(email,)).fetchone()
-            if not r or not r["active"]: raise APIError(401,"Identifiants incorrects ou compte inactif.")
-            if r["locked_until"] and datetime.fromisoformat(r["locked_until"])>datetime.now(timezone.utc):
-                raise APIError(423,"Compte bloqué temporairement.")
-            if not security.verify_password(password,r["password_hash"],r["salt"]):
-                n=r["failed_attempts"]+1; lock=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat() if n>=5 else None
+            if not r or not r["active"]:
+                failure=(401,"Identifiants incorrects ou compte inactif.")
+            elif r["locked_until"] and datetime.fromisoformat(r["locked_until"])>datetime.now(timezone.utc):
+                failure=(423,"Compte bloqué temporairement.")
+            elif not security.verify_password(password,r["password_hash"],r["salt"]):
+                settings={x["key"]:x["value"] for x in db.execute(
+                    "SELECT key,value FROM settings WHERE key IN ('max_login_attempts','login_lock_minutes')")}
+                try: max_attempts=max(1,int(float(settings.get("max_login_attempts","5"))))
+                except (TypeError,ValueError): max_attempts=5
+                try: lock_minutes=max(1,int(float(settings.get("login_lock_minutes","10"))))
+                except (TypeError,ValueError): lock_minutes=10
+                n=r["failed_attempts"]+1
+                lock=(datetime.now(timezone.utc)+timedelta(minutes=lock_minutes)).isoformat() if n>=max_attempts else None
                 db.execute("UPDATE users SET failed_attempts=?,locked_until=? WHERE id=?",(n,lock,r["id"]))
-                raise APIError(401,"Identifiants incorrects.")
-            db.execute("UPDATE users SET failed_attempts=0,locked_until=NULL WHERE id=?",(r["id"],))
+                failure=(423,"Compte bloqué temporairement.") if lock else (401,"Identifiants incorrects.")
+            else:
+                db.execute("UPDATE users SET failed_attempts=0,locked_until=NULL WHERE id=?",(r["id"],))
+        if failure: raise APIError(*failure)
         st,csrf,expiry=security.issue_session(r["id"])
         return {"user":{"id":r["id"],"name":r["name"],"email":r["email"],"role":r["role"]},"csrf":csrf,"token":st,"expires_at":expiry}
     if path=="/api/auth/logout" and method=="POST":
         security.revoke_session(token); return {"ok":True}
     if path=="/api/registration-requests" and method=="POST":
         name=txt(body,"name",limit=140); email=txt(body,"email",limit=254).lower()
+        role=body.get("role","farmer")
+        public_roles={"farmer","collection_manager","team_lead","logistics_manager","mill_manager"}
+        if not isinstance(role,str) or role not in public_roles: raise APIError(400,"Choisissez un rôle autorisé pour l’inscription.")
         if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$",email): raise APIError(400,"Adresse e-mail invalide.")
         with database.connect() as db:
             if db.execute("SELECT 1 FROM users WHERE lower(email)=?",(email,)).fetchone(): raise APIError(409,"Adresse déjà utilisée.")
             if db.execute("SELECT 1 FROM registration_requests WHERE lower(email)=? AND status='pending'",(email,)).fetchone():
-                raise APIError(409,"Une demande d’adhésion est déjà en attente pour cette adresse.")
-            cur=db.execute("INSERT INTO registration_requests(name,email,phone,orchard_summary) VALUES(?,?,?,?)",
-                           (name,email,txt(body,"phone",False,40),txt(body,"orchard_summary",True,1000)))
-            notify_role(db,"admin","Demande d'adhésion",f"Nouvelle demande de {name}.","/accounts")
-            return {"id":cur.lastrowid,"status":"pending"}
+                raise APIError(409,"Une demande d’inscription est déjà en attente pour cette adresse.")
+            cur=db.execute("INSERT INTO registration_requests(name,email,phone,orchard_summary,role) VALUES(?,?,?,?,?)",
+                           (name,email,txt(body,"phone",False,40),txt(body,"orchard_summary",True,1000),role))
+            notify_role(db,"admin","Nouvelle demande d’inscription",f"Demande de {name} · {security.ROLES[role]}.","/accounts")
+            return {"id":cur.lastrowid,"status":"pending","role":role,"active":False}
     if path in ("/api/public/info","/api/public/help") and method=="GET":
         return {"name":"OliveConnect","region":"Sfax","description":"Plateforme coopérative de gestion des vergers, récoltes, alertes, tournées et réceptions.",
-                "help":["Demandez votre compte depuis la page Inscription.","Les récoltes passent par examen et validation avant planification.",
+                "help":["Depuis Inscription, choisissez un rôle autre qu'administrateur et envoyez une demande. Le compte reste inactif jusqu'à la validation de l'administrateur.","Les récoltes passent par examen et validation avant planification.",
                         "L'agriculteur ne voit que ses propres données privées.","L'aide IA fonctionne après configuration d'une clé côté serveur."]}
+    if path=="/api/public/settings" and method=="GET":
+        with database.connect() as db: row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
+        try: choices=json.loads(row["value"]) if row else ["maturité optimale","pluie","ravageurs","autre"]
+        except (TypeError,ValueError): choices=["maturité optimale","pluie","ravageurs","autre"]
+        return {"alert_types":[x for x in choices if x in ("maturité optimale","pluie","ravageurs","autre")]}
     if path=="/api/orchards/mine" and method=="GET":
         need(user,"farmer")
         with database.connect() as db:
@@ -256,8 +322,11 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/orchards" and method=="POST":
         need(user,"farmer")
         name=txt(body,"name",limit=140); lat=num(body,"latitude",-90,90); lon=num(body,"longitude",-180,180)
-        area=num(body,"area_ha",.01,1e6); variety=txt(body,"variety",limit=100); trees=int(body.get("tree_count",0))
+        area=num(body,"area_ha",.01,1e6); variety=txt(body,"variety",limit=100); trees_value=num(body,"tree_count",0,100_000_000,0); trees=int(trees_value)
+        if trees!=trees_value: raise APIError(400,"Le nombre d'arbres doit être un entier.")
         with database.connect() as db:
+            if db.execute("SELECT 1 FROM orchards WHERE owner_id=? AND lower(name)=lower(?) LIMIT 1",(user["id"],name)).fetchone():
+                raise APIError(409,"Un verger portant ce nom existe déjà dans votre exploitation.")
             c=db.execute("""INSERT INTO orchards(owner_id,name,latitude,longitude,area_ha,variety,tree_count,publicly_visible)
                             VALUES(?,?,?,?,?,?,?,?)""",(user["id"],name,lat,lon,area,variety,trees,int(bool(body.get("publicly_visible")))))
             db.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count) VALUES(?,?,?,?,?)",
@@ -265,11 +334,18 @@ def handle(method,path,query,body,headers,user,token):
             audit(db,user,"create","orchard",c.lastrowid,name)
             return dict(db.execute("SELECT * FROM orchards WHERE id=?",(c.lastrowid,)).fetchone())
     if len(p)==3 and p[1]=="orchards" and method=="PATCH":
-        need(user,"farmer","collection_manager","team_lead","admin"); oid=int(p[2])
+        need(user,"collection_manager","team_lead","admin"); oid=int(p[2])
         with database.connect() as db:
             o=orchard(db,oid,user)
             status=body.get("status",o["status"])
             if status not in ("available","planned","in_progress","completed","attention"): raise APIError(400,"Statut invalide.")
+            if user["role"]=="team_lead":
+                if status not in ("in_progress","completed"):
+                    raise APIError(400,"Le chef d'équipe peut uniquement marquer un verger en cours ou terminé.")
+                assigned=db.execute("""SELECT 1 FROM tours t JOIN tour_harvests th ON th.tour_id=t.id
+                    JOIN harvest_requests h ON h.id=th.harvest_id WHERE t.lead_user_id=? AND t.status='in_progress'
+                    AND h.orchard_id=? LIMIT 1""",(user["id"],oid)).fetchone()
+                if not assigned: raise APIError(403,"Ce verger n'appartient pas à une tournée active qui vous est affectée.")
             public=int(bool(body.get("publicly_visible",o["publicly_visible"])))
             db.execute("UPDATE orchards SET status=?,publicly_visible=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,public,oid))
             audit(db,user,"update-status","orchard",oid,status)
@@ -309,6 +385,11 @@ def handle(method,path,query,body,headers,user,token):
             o=orchard(db,oid,user)
             c=db.execute("INSERT INTO harvest_requests(orchard_id,owner_id,harvest_type,desired_date,estimated_kg) VALUES(?,?,?,?,?)",
                          (oid,user["id"],typ,day,kg))
+            harvest_history(db,c.lastrowid,user,"pending_review","Demande de récolte créée.")
+            root=xml_service.etree.Element("harvest",{"id":str(c.lastrowid),"orchardRef":str(oid),"type":typ,
+                "status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
+                "createdAt":datetime.now(timezone.utc).isoformat()})
+            record_generated_xml(db,user,"harvest",f"harvest-{c.lastrowid}.xml",root)
             notify_role(db,"collection_manager","Nouvelle demande",f"Récolte déclarée pour {o['name']}.","/harvests")
             audit(db,user,"create","harvest",c.lastrowid,typ)
             return {"id":c.lastrowid,"status":"pending_review"}
@@ -321,6 +402,7 @@ def handle(method,path,query,body,headers,user,token):
             if not h: raise APIError(409,"Demande non disponible.")
             db.execute("UPDATE harvest_requests SET status=?,decision_note=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
                        (decision,note,user["id"],hid))
+            harvest_history(db,hid,user,decision,note or "Demande acceptée.")
             notify(db,h["owner_id"],"Décision de récolte","Demande acceptée." if decision=="approved" else f"Demande refusée : {note}","/harvests")
             audit(db,user,decision,"harvest",hid,note)
             return {"id":hid,"status":decision}
@@ -329,40 +411,109 @@ def handle(method,path,query,body,headers,user,token):
         with database.connect() as db:
             h=db.execute("SELECT * FROM harvest_requests WHERE id=? AND owner_id=?",(hid,user["id"])).fetchone()
             if not h: raise APIError(404,"Collecte introuvable.")
-            t=db.execute("SELECT t.status FROM tours t JOIN tour_harvests x ON x.tour_id=t.id WHERE x.harvest_id=?",(hid,)).fetchone()
+            t=db.execute("SELECT t.id,t.status FROM tours t JOIN tour_harvests x ON x.tour_id=t.id WHERE x.harvest_id=?",(hid,)).fetchone()
             if t and t["status"] in ("in_progress","completed"): raise APIError(409,"Tournée déjà démarrée.")
             if body.get("action")=="cancel":
-                db.execute("UPDATE harvest_requests SET status='cancelled' WHERE id=?",(hid,)); db.execute("DELETE FROM tour_harvests WHERE harvest_id=?",(hid,))
+                db.execute("UPDATE harvest_requests SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?",(hid,)); db.execute("DELETE FROM tour_harvests WHERE harvest_id=?",(hid,))
+                harvest_history(db,hid,user,"cancelled","Demande annulée par l'agriculteur.")
+                if t and t["status"]=="planned" and not db.execute("SELECT 1 FROM tour_harvests WHERE tour_id=? LIMIT 1",(t["id"],)).fetchone():
+                    db.execute("UPDATE tours SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?",(t["id"],))
+                    db.execute("DELETE FROM deliveries WHERE tour_id=?",(t["id"],))
+                    db.execute("DELETE FROM assignments WHERE tour_id=?",(t["id"],))
                 notify_role(db,"collection_manager","Collecte annulée",f"Demande {hid} annulée.","/harvests")
                 audit(db,user,"cancel","harvest",hid,"Demande annulée par l’agriculteur.")
                 return {"id":hid,"status":"cancelled"}
             if h["status"] not in ("pending_review","approved","scheduled"): raise APIError(409,"Collecte non modifiable.")
             day=dte(body.get("desired_date",h["desired_date"]),"desired_date",True)
             kg=num({"kg":body.get("estimated_kg",h["estimated_kg"])},"kg",1,1e8)
+            if t:
+                db.execute("DELETE FROM tour_harvests WHERE harvest_id=?",(hid,))
+                if t["status"]=="planned" and not db.execute("SELECT 1 FROM tour_harvests WHERE tour_id=? LIMIT 1",(t["id"],)).fetchone():
+                    db.execute("UPDATE tours SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?",(t["id"],))
+                    db.execute("DELETE FROM deliveries WHERE tour_id=?",(t["id"],))
+                    db.execute("DELETE FROM assignments WHERE tour_id=?",(t["id"],))
             db.execute("UPDATE harvest_requests SET desired_date=?,estimated_kg=?,status='pending_review',updated_at=CURRENT_TIMESTAMP WHERE id=?",(day,kg,hid))
+            harvest_history(db,hid,user,"pending_review",json.dumps({"desired_date":day,"estimated_kg":kg},ensure_ascii=False))
             notify_role(db,"collection_manager","Collecte modifiée",f"Demande {hid} modifiée.","/harvests")
             audit(db,user,"update","harvest",hid,json.dumps({"desired_date":day,"estimated_kg":kg},ensure_ascii=False))
             return {"id":hid,"status":"pending_review"}
+    if len(p)==4 and p[1]=="harvests" and p[3]=="history" and method=="GET":
+        need(user); hid=int(p[2])
+        with database.connect() as db:
+            h=db.execute("SELECT owner_id FROM harvest_requests WHERE id=?",(hid,)).fetchone()
+            if not h: raise APIError(404,"Collecte introuvable.")
+            if user["role"]=="farmer" and h["owner_id"]!=user["id"]: raise APIError(404,"Collecte introuvable.")
+            if user["role"]=="team_lead" and not db.execute("""SELECT 1 FROM tour_harvests x JOIN tours t ON t.id=x.tour_id
+                 WHERE x.harvest_id=? AND t.lead_user_id=? LIMIT 1""",(hid,user["id"])).fetchone():
+                raise APIError(404,"Collecte introuvable.")
+            if user["role"] not in ("farmer","team_lead","collection_manager","admin"):
+                raise APIError(403,"Votre profil ne permet pas de consulter cet historique.")
+            return rows(db.execute("""SELECT hh.status,hh.note,hh.created_at,u.name actor_name FROM harvest_history hh
+                LEFT JOIN users u ON u.id=hh.actor_id WHERE hh.harvest_id=? ORDER BY hh.id""",(hid,)).fetchall())
     if path=="/api/alerts" and method=="GET": need(user); return alerts(user)
     if path=="/api/alerts" and method=="POST":
         need(user,"farmer"); oid=int(body.get("orchard_id",0)); typ=txt(body,"alert_type",limit=60); desc=txt(body,"description",limit=1600)
         with database.connect() as db:
+            row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
+        try: allowed_alert_types=json.loads(row["value"]) if row else ["maturité optimale","pluie","ravageurs","autre"]
+        except (TypeError,ValueError): allowed_alert_types=["maturité optimale","pluie","ravageurs","autre"]
+        aliases={"weather":"pluie","rain":"pluie","pests":"ravageurs","maturity":"maturité optimale","optimal_maturity":"maturité optimale"}
+        typ=aliases.get(typ.casefold(),typ)
+        if typ not in allowed_alert_types: raise APIError(400,"Type d'alerte non disponible dans les paramètres de la coopérative.")
+        with database.connect() as db:
             o=orchard(db,oid,user); lat=num(body,"latitude",-90,90,o["latitude"]); lon=num(body,"longitude",-180,180,o["longitude"])
             c=db.execute("INSERT INTO alerts(orchard_id,owner_id,alert_type,description,latitude,longitude) VALUES(?,?,?,?,?,?)",
                          (oid,user["id"],typ,desc,lat,lon))
-            db.execute("INSERT INTO alert_history(alert_id,actor_id,status,note) VALUES(?,?,'new','Signalement initial')",(c.lastrowid,user["id"]))
+            alert_history(db,c.lastrowid,user,"new","Signalement initial.")
+            root=xml_service.etree.Element("orchardAlert",{"id":str(c.lastrowid),"orchardRef":str(oid),"type":typ,
+                "status":"new","description":desc,"latitude":str(lat),"longitude":str(lon),
+                "createdAt":datetime.now(timezone.utc).isoformat()})
+            record_generated_xml(db,user,"alert",f"alert-{c.lastrowid}.xml",root)
             notify_role(db,"collection_manager","Nouvelle alerte",f"{typ} signalée pour {o['name']}.","/alerts")
+            audit(db,user,"create","alert",c.lastrowid,typ)
             return {"id":c.lastrowid,"status":"new"}
     if len(p)==4 and p[1]=="alerts" and p[3]=="treat" and method=="PATCH":
-        need(user,"collection_manager","admin"); aid=int(p[2]); status=body.get("status","in_progress"); action=txt(body,"action",status=="treated",800)
+        need(user,"collection_manager","admin"); aid=int(p[2])
+        action_kind=body.get("action_kind")
+        if action_kind is not None and action_kind not in ("urgent_harvest","intervention","close"):
+            raise APIError(400,"Action de traitement invalide.")
+        status=body.get("status","in_progress"); action=txt(body,"action",status=="treated",800)
+        if action_kind=="intervention": status="in_progress"; action="Intervention : "+txt(body,"note",True,700)
+        elif action_kind=="close": status="treated"; action="Clôture : "+txt(body,"note",True,700)
+        elif action_kind=="urgent_harvest": status="in_progress"; action="Récolte urgente déclenchée."
         if status not in ("in_progress","treated"): raise APIError(400,"Statut d'alerte invalide.")
         with database.connect() as db:
             a=db.execute("SELECT * FROM alerts WHERE id=?",(aid,)).fetchone()
             if not a: raise APIError(404,"Alerte introuvable.")
+            if a["status"]=="treated": raise APIError(409,"Cette alerte est déjà clôturée.")
+            if action_kind=="urgent_harvest":
+                day=dte(body.get("desired_date",(date.today()+timedelta(days=1)).isoformat()),"desired_date",True)
+                kg=num(body,"estimated_kg",1,1e8)
+                cur=db.execute("INSERT INTO harvest_requests(orchard_id,owner_id,harvest_type,desired_date,estimated_kg) VALUES(?,?,'urgent',?,?)",
+                               (a["orchard_id"],a["owner_id"],day,kg))
+                harvest_history(db,cur.lastrowid,user,"pending_review",f"Créée depuis l'alerte #{aid}.")
+                hroot=xml_service.etree.Element("harvest",{"id":str(cur.lastrowid),"orchardRef":str(a["orchard_id"]),
+                    "type":"urgent","status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
+                    "createdAt":datetime.now(timezone.utc).isoformat()})
+                record_generated_xml(db,user,"harvest",f"harvest-{cur.lastrowid}.xml",hroot)
+                action+=f" Demande urgente #{cur.lastrowid} ({kg:g} kg) pour le {day}."
+                notify_role(db,"collection_manager","Récolte urgente",f"Demande urgente depuis l'alerte #{aid}.","/harvests")
+                notify(db,a["owner_id"],"Récolte urgente créée",action,"/harvests")
             db.execute("UPDATE alerts SET status=?,action=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,action,aid))
-            db.execute("INSERT INTO alert_history(alert_id,actor_id,status,note) VALUES(?,?,?,?)",(aid,user["id"],status,action))
+            alert_history(db,aid,user,status,action)
             notify(db,a["owner_id"],"Alerte mise à jour",action,"/alerts")
+            audit(db,user,"treat","alert",aid,action)
             return {"id":aid,"status":status}
+    if len(p)==4 and p[1]=="alerts" and p[3]=="history" and method=="GET":
+        need(user); aid=int(p[2])
+        with database.connect() as db:
+            a=db.execute("SELECT owner_id FROM alerts WHERE id=?",(aid,)).fetchone()
+            if not a: raise APIError(404,"Alerte introuvable.")
+            if user["role"]=="farmer" and a["owner_id"]!=user["id"]: raise APIError(404,"Alerte introuvable.")
+            if user["role"] not in ("farmer","collection_manager","admin"):
+                raise APIError(403,"Votre profil ne permet pas de consulter cet historique.")
+            return rows(db.execute("""SELECT ah.status,ah.note,ah.created_at,u.name actor_name FROM alert_history ah
+                LEFT JOIN users u ON u.id=ah.actor_id WHERE ah.alert_id=? ORDER BY ah.id""",(aid,)).fetchall())
     if path=="/api/maturity/check" and method=="POST":
         need(user,"collection_manager","admin"); ids=[int(x) for x in body.get("harvest_ids",[])]
         with database.connect() as db: return {"issues":maturity_issues(db,ids)}
@@ -385,11 +536,20 @@ def handle(method,path,query,body,headers,user,token):
             for h in hs:
                 db.execute("INSERT INTO tour_harvests(tour_id,harvest_id) VALUES(?,?)",(tid,h["id"]))
                 db.execute("UPDATE harvest_requests SET status='scheduled' WHERE id=?",(h["id"],))
+                harvest_history(db,h["id"],user,"scheduled",f"Planifiée le {day} · tournée #{tid}.")
                 notify(db,h["owner_id"],"Collecte prévue",f"Collecte planifiée le {day}.","/harvests")
             audit(db,user,"plan","tour",tid,str(ids))
             return {"id":tid,"scheduled_date":day,"harvest_ids":ids,"maturity_warnings":issues}
     if path=="/api/tours/assign" and method=="POST":
         need(user,"collection_manager","admin"); tid=int(body.get("tour_id",0)); items=body.get("assignments",[])
+        if not isinstance(items,list) or not items: raise APIError(400,"Affectez au moins une ressource à la tournée.")
+        ids=[]
+        for item in items:
+            try: rid=int(item["resource_id"]); qty=int(item.get("quantity",1))
+            except (KeyError,TypeError,ValueError): raise APIError(400,"Affectation de ressource invalide.")
+            if rid<=0 or qty<=0: raise APIError(400,"Une ressource et une quantité positive sont requises.")
+            ids.append(rid)
+        if len(ids)!=len(set(ids)): raise APIError(400,"Chaque ressource ne peut être sélectionnée qu'une fois.")
         with database.connect() as db:
             t=db.execute("SELECT * FROM tours WHERE id=? AND status='planned'",(tid,)).fetchone()
             if not t: raise APIError(409,"Tournée non modifiable.")
@@ -418,7 +578,10 @@ def handle(method,path,query,body,headers,user,token):
             hs=db.execute("SELECT h.id,h.owner_id FROM harvest_requests h JOIN tour_harvests x ON x.harvest_id=h.id WHERE x.tour_id=?",(tid,)).fetchall()
             state="in_progress" if status=="in_progress" else "completed"
             db.execute("UPDATE harvest_requests SET status=? WHERE id IN (SELECT harvest_id FROM tour_harvests WHERE tour_id=?)",(state,tid))
-            for h in hs: notify(db,h["owner_id"],"Avancement de la récolte",f"La tournée est {state}.","/tracking")
+            for h in hs:
+                harvest_history(db,h["id"],user,state,f"Tournée #{tid} {state}.")
+                notify(db,h["owner_id"],"Avancement de la récolte",f"La tournée est {state}.","/tracking")
+            audit(db,user,"progress","tour",tid,status)
             return {"id":tid,"status":status}
     if path=="/api/harvest-entries" and method=="POST":
         need(user,"team_lead","admin"); tid=int(body.get("tour_id",0)); hid=int(body.get("harvest_id",0))
@@ -505,6 +668,12 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"logistics_manager","admin"); rid=int(body.get("resource_id",0)); start=dte(body.get("start_date")); end=dte(body.get("end_date"))
         if end<start: raise APIError(400,"Période invalide.")
         with database.connect() as db:
+            if not db.execute("SELECT 1 FROM resources WHERE id=? AND active=1",(rid,)).fetchone():
+                raise APIError(404,"Ressource introuvable.")
+            assigned=db.execute("""SELECT t.id FROM assignments a JOIN tours t ON t.id=a.tour_id
+                WHERE a.resource_id=? AND t.status NOT IN ('completed','cancelled')
+                AND t.scheduled_date BETWEEN ? AND ? LIMIT 1""",(rid,start,end)).fetchone()
+            if assigned: raise APIError(409,"La ressource est déjà affectée à une tournée pendant cette période.")
             c=db.execute("INSERT INTO resource_blocks(resource_id,start_date,end_date,reason) VALUES(?,?,?,?)",
                          (rid,start,end,txt(body,"reason",True,500)))
             return {"id":c.lastrowid}
@@ -538,7 +707,12 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid}
     if path=="/api/notifications" and method=="GET":
         need(user)
-        with database.connect() as db: return rows(db.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall())
+        with database.connect() as db:
+            setting=db.execute("SELECT value FROM settings WHERE key='notification_retention_days'").fetchone()
+            try: days=max(1,int(float(setting["value"]))) if setting else 365
+            except (TypeError,ValueError): days=365
+            db.execute("DELETE FROM notifications WHERE created_at<datetime('now',?)",(f"-{days} days",))
+            return rows(db.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 100",(user["id"],)).fetchall())
     if path=="/api/notifications/read" and method=="PATCH":
         need(user); nid=int(body.get("id",0))
         with database.connect() as db:
@@ -573,6 +747,7 @@ def handle(method,path,query,body,headers,user,token):
             try: c=db.execute("INSERT INTO users(name,email,password_hash,salt,role) VALUES(?,?,?,?,?)",(name,email,digest,salt,role))
             except Exception: raise APIError(409,"E-mail déjà utilisé.")
             audit(db,user,"create","user",c.lastrowid,role)
+            notify(db,c.lastrowid,"Compte créé","Votre compte OliveConnect est actif. Connectez-vous avec l'adresse et le mot de passe communiqués par l'administrateur.","/login")
             return {"id":c.lastrowid,"name":name,"email":email,"role":role}
     if len(p)==3 and p[1]=="users" and method=="PATCH":
         need(user,"admin"); uid=int(p[2])
@@ -605,22 +780,40 @@ def handle(method,path,query,body,headers,user,token):
             if decision=="approved":
                 pw=txt(body,"password",limit=200)
                 if len(pw)<12: raise APIError(400,"Mot de passe de 12 caractères minimum.")
+                if db.execute("SELECT 1 FROM users WHERE lower(email)=lower(?)",(r["email"],)).fetchone():
+                    raise APIError(409,"Cette adresse dispose déjà d'un compte actif.")
                 digest,salt=security.password_record(pw)
-                db.execute("INSERT INTO users(name,email,password_hash,salt,role) VALUES(?,?,?,?, 'farmer')",(r["name"],r["email"],digest,salt))
+                role=r["role"] if r["role"] in security.ROLES and r["role"]!="admin" else "farmer"
+                cur=db.execute("INSERT INTO users(name,email,password_hash,salt,role) VALUES(?,?,?,?,?)",(r["name"],r["email"],digest,salt,role))
+                notify(db,cur.lastrowid,"Inscription validée",f"Votre compte {security.ROLES[role]} est activé. Vous pouvez maintenant vous connecter.","/login")
+            audit(db,user,"review-registration","registration_request",rid,decision)
             db.execute("UPDATE registration_requests SET status=?,reviewed_by=?,reviewed_at=?,note=? WHERE id=?",
                        (decision,user["id"],datetime.now(timezone.utc).isoformat(),body.get("note","")[:800],rid))
-            return {"id":rid,"status":decision}
+            return {"id":rid,"status":decision,"role":r["role"] if r["role"] in security.ROLES else "farmer","active":decision=="approved"}
     if path=="/api/settings" and method=="GET":
         need(user,"admin")
         with database.connect() as db: return {r["key"]:r["value"] for r in db.execute("SELECT key,value FROM settings")}
     if path=="/api/settings" and method in ("PUT","PATCH"):
-        need(user,"admin"); allowed={"maturity_threshold","max_login_attempts","login_lock_minutes","notification_retention_days"}; vals=body.get("settings",{})
+        need(user,"admin"); allowed={"maturity_threshold","max_login_attempts","login_lock_minutes","notification_retention_days","import_frequency_minutes","alert_types"}; vals=body.get("settings",{})
+        if not isinstance(vals,dict) or not vals: raise APIError(400,"Indiquez au moins un paramètre à enregistrer.")
+        unknown=set(vals)-allowed
+        if unknown: raise APIError(400,"Paramètre non reconnu : "+", ".join(sorted(unknown)))
         with database.connect() as db:
             for k,v in vals.items():
-                if k not in allowed: continue
+                if k=="alert_types":
+                    choices=("maturité optimale","pluie","ravageurs","autre")
+                    types=v if isinstance(v,list) else [v]
+                    types=list(dict.fromkeys(str(x).strip() for x in types if str(x).strip()))
+                    if not types or any(x not in choices for x in types): raise APIError(400,"Choisissez un ou plusieurs types d'alerte valides.")
+                    value=json.dumps(types,ensure_ascii=False)
+                    db.execute("""INSERT INTO settings(key,value,updated_by) VALUES(?,?,?) ON CONFLICT(key)
+                                  DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP""",
+                               (k,value,user["id"]))
+                    continue
                 try: n=float(v)
                 except: raise APIError(400,f"Paramètre invalide : {k}.")
                 if k=="maturity_threshold" and not 0<=n<=1 or k!="maturity_threshold" and n<1: raise APIError(400,f"Valeur invalide : {k}.")
+                if k!="maturity_threshold" and not n.is_integer(): raise APIError(400,f"Le paramètre {k} doit être un entier.")
                 db.execute("""INSERT INTO settings(key,value,updated_by) VALUES(?,?,?) ON CONFLICT(key)
                               DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP""",(k,str(v),user["id"]))
             audit(db,user,"configure","settings",None,json.dumps(vals))
@@ -636,10 +829,17 @@ def handle(method,path,query,body,headers,user,token):
             raise APIError(422,str(e))
     if path=="/api/xml/import" and method=="POST":
         need(user,"admin"); kind=txt(body,"kind",limit=40); xml=txt(body,"xml",limit=2_000_000)
+        retry_of=body.get("_retry_of")
+        if retry_of is not None:
+            try: retry_of=int(retry_of)
+            except (TypeError,ValueError): raise APIError(400,"Référence de reprise invalide.")
+        filename=txt(body,"filename",False,255)
         try: root=xml_service.validate_xml(kind,xml)
-        except ValueError as e: raise APIError(422,str(e))
+        except ValueError as e:
+            log_xml_import_failure(kind,filename,str(e),user,xml,retry_of)
+            raise APIError(422,str(e))
         count=0
-        with database.connect() as db:
+        with xml_import_transaction(kind,filename,user,xml,retry_of) as db:
             if kind=="references":
                 for v in root.findall("./varieties/variety"):
                     db.execute("INSERT INTO olive_varieties(name,optimal_maturity) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET optimal_maturity=excluded.optimal_maturity",
@@ -712,8 +912,8 @@ def handle(method,path,query,body,headers,user,token):
                     db.execute("INSERT INTO mill_capacities(mill_name,capacity_kg,period_start,period_end,source) VALUES(?,?,?,?, 'xml')",
                         (n.get("mill"),float(n.get("capacityKg")),n.get("periodStart"),n.get("periodEnd"))); count+=1
             else: raise APIError(400,"Import non disponible pour ce XML.")
-            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('import',?,?, 'success',?,?)",
-                       (kind,body.get("filename",""),f"{count} lignes importées.",user["id"]))
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,retry_of) VALUES('import',?,?, 'success',?,?,?)",
+                       (kind,filename,f"{count} lignes importées.",user["id"],retry_of))
             return {"imported":count,"kind":kind}
     if path=="/api/xml/export/resources" and method=="POST":
         need(user,"logistics_manager","admin")
@@ -767,9 +967,20 @@ def handle(method,path,query,body,headers,user,token):
             xml=xml_service.serialize_xml(root); xml_service.validate_xml("report",xml)
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','report','campaign-report.xml','success','Rapport XML valide.',?)",(user["id"],))
             return {"filename":"campaign-report.xml","xml":xml}
+    if len(p)==4 and p[1]=="xml" and p[2]=="retry" and method=="POST":
+        need(user,"admin"); exchange_id=int(p[3])
+        with database.connect() as db:
+            x=db.execute("SELECT id,direction,kind,filename,status,payload FROM xml_exchanges WHERE id=?",(exchange_id,)).fetchone()
+            if not x: raise APIError(404,"Échange XML introuvable.")
+            if x["direction"]!="import" or x["status"]=="success" or not x["payload"]:
+                raise APIError(409,"Cet échange ne peut pas être relancé.")
+            retry_body={"kind":x["kind"],"filename":x["filename"],"xml":x["payload"],"_retry_of":x["id"]}
+        return handle("POST","/api/xml/import",query,retry_body,headers,user,token)
     if path=="/api/xml/logs" and method=="GET":
         need(user,"admin")
-        with database.connect() as db: return rows(db.execute("SELECT * FROM xml_exchanges ORDER BY created_at DESC LIMIT 200").fetchall())
+        with database.connect() as db:
+            result=rows(db.execute("SELECT id,direction,kind,filename,status,message,actor_id,retry_of,created_at,(payload IS NOT NULL) can_retry FROM xml_exchanges ORDER BY created_at DESC,id DESC LIMIT 200").fetchall())
+            return result
     if path=="/api/help/chat" and method=="POST":
         msg=txt(body,"message",limit=3000)
         if not config.GEMINI_API_KEY: raise APIError(503,"Aide IA non configurée. Ajoutez GEMINI_API_KEY dans .env. L'aide écrite reste disponible.")
@@ -780,7 +991,7 @@ def handle(method,path,query,body,headers,user,token):
             if not r: db.execute("INSERT INTO ai_conversations(id,user_id) VALUES(?,?)",(cid,user["id"] if user else None))
             db.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES(?,'user',?)",(cid,msg))
             hist=rows(db.execute("SELECT role,content FROM ai_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 10",(cid,)).fetchall())[::-1]
-            context="Visiteur non connecté." if not user else f"Profil connecté : {security.ROLES.get(user['role'],'utilisateur')}."
+            context="Visiteur non connecté. L'inscription publique se fait depuis la page Inscription. Le visiteur peut choisir Agriculteur, Responsable de collecte, Chef d’équipe de récolte, Responsable logistique ou Responsable du pressoir. L’administrateur valide chaque demande; aucun compte ni accès n’est actif avant approbation. Le rôle Administrateur ne peut pas être choisi lors de l’inscription publique. Utilise ces règles exactes pour répondre aux questions sur la création de compte." if not user else f"Profil connecté : {security.ROLES.get(user['role'],'utilisateur')}."
             if user and user["role"]=="farmer":
                 stats=db.execute("SELECT (SELECT COUNT(*) FROM orchards WHERE owner_id=?) orchards,(SELECT COUNT(*) FROM harvest_requests WHERE owner_id=? AND status='pending_review') requests,(SELECT COUNT(*) FROM alerts WHERE owner_id=? AND status<>'treated') alerts",(user["id"],user["id"],user["id"])).fetchone()
                 context+=f" Vue privée résumée : {stats['orchards']} vergers, {stats['requests']} demandes à traiter, {stats['alerts']} alertes actives."

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: oliveconnect-demo
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m backend.server
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: DEMO_MODE
+        value: "0"
+      - key: OLIVECONNECT_DB
+        value: /var/data/oliveconnect-demo.sqlite3
+      - key: GEMINI_API_KEY
+        sync: false
+    disk:
+      name: oliveconnect-demo-data
+      mountPath: /var/data
+      sizeGB: 1

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<campaignReport generatedAt="2026-12-09T12:00:00Z" period="month"
+                periodStart="2026-12-01" periodEnd="2026-12-31">
+  <orchardCount>7</orchardCount>
+  <harvestCount>5</harvestCount>
+  <completedHarvestCount>1</completedHarvestCount>
+  <alertCount>2</alertCount>
+  <tourCount>3</tourCount>
+  <deliveredKg>965.5</deliveredKg>
+  <yieldKgPerHa>254.08</yieldKgPerHa>
+  <averageTourDurationHours>3.5</averageTourDurationHours>
+  <binFillPercent>80.46</binFillPercent>
+</campaignReport>

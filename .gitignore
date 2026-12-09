@@ -7,3 +7,7 @@ data/*.sqlite3-wal
 __pycache__/
 *.py[cod]
 .venv/
+.audit-tp/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal

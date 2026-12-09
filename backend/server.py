@@ -52,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
         try: data=file.read_bytes()
         except OSError: self._respond(404,"Fichier UI indisponible.","text/plain; charset=utf-8"); return True
         self._respond(200,data,ctype,[("Content-Security-Policy",
-            "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https://*.tile.openstreetmap.org; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
+            "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https://*.tile.openstreetmap.org https://server.arcgisonline.com; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
         return True
 
     def _handle(self):

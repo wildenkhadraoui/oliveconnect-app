@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS registration_requests (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
- orchard_summary TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+ orchard_summary TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'farmer', status TEXT NOT NULL DEFAULT 'pending',
  reviewed_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  reviewed_at TEXT, note TEXT DEFAULT ''
 );
@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS harvest_requests (
  status TEXT NOT NULL DEFAULT 'pending_review', decision_note TEXT DEFAULT '',
  reviewed_by INTEGER REFERENCES users(id), reviewed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS harvest_history (
+ id INTEGER PRIMARY KEY, harvest_id INTEGER NOT NULL REFERENCES harvest_requests(id) ON DELETE CASCADE,
+ actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, status TEXT NOT NULL, note TEXT DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS alerts (
  id INTEGER PRIMARY KEY, orchard_id INTEGER NOT NULL REFERENCES orchards(id), owner_id INTEGER NOT NULL REFERENCES users(id),
@@ -116,6 +121,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS xml_exchanges (
  id INTEGER PRIMARY KEY, direction TEXT NOT NULL, kind TEXT NOT NULL, filename TEXT DEFAULT '',
  status TEXT NOT NULL, message TEXT DEFAULT '', actor_id INTEGER REFERENCES users(id),
+ payload TEXT, retry_of INTEGER REFERENCES xml_exchanges(id),
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -167,6 +173,8 @@ def initialize():
             "tours": {"started_at": "TEXT", "completed_at": "TEXT"},
             "resources": {"availability_start": "TEXT", "availability_end": "TEXT"},
             "plots": {"geometry_json": "TEXT"},
+            "registration_requests": {"role": "TEXT NOT NULL DEFAULT 'farmer'"},
+            "xml_exchanges": {"payload": "TEXT", "retry_of": "INTEGER REFERENCES xml_exchanges(id)"},
         }
         for table, columns in migrations.items():
             present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -178,5 +186,7 @@ def initialize():
             "max_login_attempts": "5",
             "login_lock_minutes": "10",
             "notification_retention_days": "365",
+            "import_frequency_minutes": "60",
+            "alert_types": '["maturité optimale","pluie","ravageurs","autre"]',
         }
         db.executemany("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", defaults.items())

@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const $ = (s, root=document) => root.querySelector(s);
-  const S = {user:null, csrf:'', demo:false, route:'home', cache:{}, chatId:localStorage.getItem('oc-chat-id')||'', chat:[], busy:false, registrationResult:null, map:null, mapMarkers:{}};
+  const S = {user:null, csrf:'', demo:false, route:'home', cache:{}, chatId:localStorage.getItem('oc-chat-id')||'', chat:[], busy:false, registrationResult:null, map:null, mapMarkers:{}, mapPlaces:[], selectedMapId:null, mapLayers:{maturity:true,weather:false}, resourceRecords:[]};
   const ROLES = {farmer:'Agriculteur',collection_manager:'Responsable de collecte',team_lead:'Chef d’équipe récolte',logistics_manager:'Responsable logistique',mill_manager:'Responsable du pressoir',admin:'Administrateur'};
   const NAV = {
     visitor:[['home','Accueil'],['map','Carte interactive'],['info','La coopérative'],['register','Adhésion'],['help','Aide']],
@@ -43,6 +43,7 @@
   const get = p=>api(p);
   const post = (p,b)=>api(p,'POST',b);
   const patch = (p,b)=>api(p,'PATCH',b);
+  const del = p=>api(p,'DELETE');
   const put = (p,b)=>api(p,'PUT',b);
   function notifyError(e) {
     if(e.status===429 || /quota|limite|trop de requêtes/i.test(e.message)) toast('Limite atteinte. Réessayez un peu plus tard.',true);
@@ -65,7 +66,7 @@
       sidebar.innerHTML=''; sidebar.setAttribute('aria-hidden','true');
       const links=[['home','Accueil'],['map','Carte des vergers'],['info','La coopérative'],['help','Aide en ligne']];
       topbar.className='topbar public-topbar';
-      topbar.innerHTML='<button class="public-brand" data-route="home" aria-label="OliveConnect, accueil"><span class="brand-mark">O</span><span><b>OliveConnect</b><small>COOPÉRATIVE OLÉICOLE · SFAX</small></span></button><nav class="public-nav" aria-label="Navigation publique">'+links.map(x=>'<button class="public-nav-item '+(S.route===x[0]?'active':'')+'" data-route="'+x[0]+'">'+x[1]+'</button>').join('')+'</nav><div class="public-actions"><span class="visitor-chip">Visiteur</span><button class="btn ghost" data-route="login">Se connecter</button><button class="btn primary" data-route="register">Demander l’adhésion</button></div>';
+      topbar.innerHTML='<button class="public-brand" data-route="home" aria-label="OliveConnect, accueil"><span class="brand-mark">O</span><span><b>OliveConnect</b><small>COOPÉRATIVE OLÉICOLE · SFAX</small></span></button><nav class="public-nav" aria-label="Navigation publique">'+links.map(x=>'<button class="public-nav-item '+(S.route===x[0]?'active':'')+'" data-route="'+x[0]+'">'+x[1]+'</button>').join('')+'</nav><div class="public-actions"><span class="visitor-chip">Visiteur</span><button class="btn ghost" data-route="login"><span class="desktop-label">Se connecter</span><span class="mobile-label">Connexion</span></button><button class="btn primary" data-route="register"><span class="desktop-label">Demander l’adhésion</span><span class="mobile-label">S’inscrire</span></button></div>';
       return;
     }
     document.body.classList.remove('visitor-mode'); sidebar.removeAttribute('aria-hidden'); topbar.className='topbar';
@@ -76,6 +77,7 @@
   async function refreshSession(){const x=await get('/api/session');S.user=x.user;S.csrf=x.csrf||'';S.demo=Boolean(x.demo)}
   function loadData(path,key=S.route) {return get(path).then(x=>{S.cache[key]=x;return x})}
   async function render() {
+    if(S.map){S.map.remove();S.map=null;S.mapMarkers={}}
     renderNav();
     const root=$('#app'); root.innerHTML='<div class="loading"><span></span>Chargement de l’espace…</div>';
     try {
@@ -91,11 +93,28 @@
     const btn=e.target.closest('[data-action]');if(!btn)return;
     const act=btn.dataset.action;
     if(act==='menu'){$('#sidebar').classList.toggle('open');return}
-    if(act==='focus-orchard'){const marker=S.mapMarkers[btn.dataset.id];if(marker&&S.map){S.map.setView(marker.getLatLng(),14);marker.openPopup()}return}
+    if(act==='focus-orchard'){selectMapOrchard(btn.dataset.id);return}
+    if(act==='map-layer'){
+      const layer=btn.dataset.layer;S.mapLayers[layer]=!S.mapLayers[layer];btn.classList.toggle('active',S.mapLayers[layer]);
+      if(S.map)S.mapPlaces.forEach(p=>{const marker=S.mapMarkers[p.id];if(marker)marker.setIcon(mapMarkerIcon(p))});
+      const detail=S.mapPlaces.find(p=>String(p.id)===String(S.selectedMapId));const pane=$('#map-detail');if(pane)pane.innerHTML=mapDetailMarkup(detail);
+      if(layer==='weather'&&S.mapLayers.weather&&!S.mapPlaces.some(p=>p.weather_rain_mm!=null))toast('Aucun flux météo n’a encore été importé.',true);
+      return;
+    }
+    if(act==='map-home'){if(S.map)S.map.setView([34.74,10.76],10,{animate:true});return}
+    if(act==='map-reset'){document.querySelectorAll('#map-filter-status,#map-filter-variety,#map-filter-maturity').forEach(x=>x.value='all');filterMapPlaces();return}
     if(act==='logout'){try{await post('/api/auth/logout',{});S.user=null;S.csrf='';S.route='home';toast('Vous êtes déconnecté.');render()}catch(err){notifyError(err)}return}
     if(act==='reload'){render();return}
     if(act==='approve' || act==='reject'){openRegistrationReview(btn);return}
     if(act==='close-review'){$('#dialog-root').innerHTML='';return}
+    if(act==='edit-harvest'){openHarvestEditor(btn);return}
+    if(act==='close-harvest-editor'){$('#dialog-root').innerHTML='';return}
+    if(act==='edit-resource'){openResourceEditor(btn);return}
+    if(act==='close-resource-editor'){$('#dialog-root').innerHTML='';return}
+    if(act==='delete-resource'){deleteResource(btn);return}
+    if(act==='resource-export'){exportResourcesXml();return}
+    if(act==='edit-user'){openUserEditor(btn);return}
+    if(act==='close-user-editor'){$('#dialog-root').innerHTML='';return}
     if(act==='decision'){harvestDecision(btn);return}
     if(act==='maturity-check'){maturityCheck(btn);return}
     if(act==='alert-state'){alertState(btn);return}
@@ -104,11 +123,13 @@
     if(act==='cancel-harvest'){cancelHarvest(btn);return}
     if(act==='read-notification'){markRead(btn);return}
     if(act==='receive'){receiveDelivery(btn);return}
-    if(act==='xml-export'){exportXml();return}
+    if(act==='xml-export'){exportXml($('#performance-period')?.value||btn.dataset.period||'season');return}
     if(act==='chat-send'){sendChat();return}
     if(act==='chat-clear'){S.chat=[];S.chatId='';localStorage.removeItem('oc-chat-id');render();return}
   });
   document.addEventListener('change',e=>{
+    if(e.target.matches('[data-map-filter]')){filterMapPlaces();return}
+    if(e.target.id==='performance-period'&&S.route==='dashboard'){loadPerformancePanel(e.target.value);return}
     if(e.target.name==='kind' && S.route==='xml'){const op=e.target.form?.querySelector('[name=xml_operation]');if(!op)return;const allowed=['references','weather','maturity','capacity'].includes(e.target.value);const option=op.querySelector('option[value=import]');if(option)option.disabled=!allowed;if(!allowed&&op.value==='import')op.value='validate'}
   });
   document.addEventListener('submit',async e=>{
@@ -135,10 +156,24 @@
     return section('La coopérative','Présentation, adhésion et contact, consultables sans compte.','<div class="public-info-grid"><article class="public-info-card public-info-main"><div class="eyebrow">PRÉSENTATION · '+esc(d.region)+' · TUNISIE</div><h2>Une saison mieux coordonnée, du verger au pressoir.</h2><p>'+esc(d.description)+'</p><p>OliveConnect relie les agriculteurs, la collecte, les équipes de terrain, la logistique et le pressoir. Chaque profil retrouve uniquement les outils adaptés à sa mission.</p><div class="info-role-grid"><div><b>Agriculteurs</b><span>Vergers, récoltes, alertes et suivi.</span></div><div><b>Équipe de collecte</b><span>Demandes, maturité, tournées et alertes.</span></div><div><b>Logistique & équipes</b><span>Ressources et avancement des tournées.</span></div><div><b>Pressoir</b><span>Réceptions, poids, qualité et capacité.</span></div></div></article><aside class="public-info-side"><article class="public-info-card"><div class="eyebrow">ADHÉSION</div><h3>Vous êtes agriculteur ?</h3><p>Envoyez vos coordonnées et les informations de votre exploitation. L’administrateur valide la demande avant l’activation du compte.</p><button class="btn primary" data-route="register">Demander l’adhésion →</button></article><article class="public-info-card contact-card"><div class="eyebrow">CONTACT & AIDE</div><h3>Une question sur la coopérative ?</h3><p>Consultez les guides pratiques ou utilisez l’aide en ligne. Aucune connexion n’est nécessaire.</p><button class="btn ghost" data-route="help">Contacter l’aide en ligne →</button></article></aside></div>');
   }
   async function dashboardView() {
-    const d=await get('/api/dashboard'), n=d.unread_notifications||0;
+    const [d,performance]=await Promise.all([get('/api/dashboard'),S.user.role==='collection_manager'?get('/api/performance?period=season'):Promise.resolve(null)]), n=d.unread_notifications||0;
     const base='<div class="stats-grid">'+card('Vergers suivis',num(d.orchards),'dans votre périmètre','♧')+card('Demandes de récolte',num(d.open_harvests),'à chaque étape','↗')+card('Alertes ouvertes',num(d.open_alerts),'à surveiller','!')+card('Notifications',num(n),'messages récents','◉')+'</div>';
     const detail='<div class="dashboard-grid"><article class="panel"><div class="panel-head"><div><div class="eyebrow">VOTRE ESPACE</div><h2>Aller à l’essentiel</h2></div></div><div class="quick-links">'+(S.user.role==='farmer'?'<button data-route="orchards">♧ <span>Gérer mes vergers</span> →</button><button data-route="harvests">↗ <span>Déclarer une récolte</span> →</button><button data-route="alerts">! <span>Signaler un problème</span> →</button>':S.user.role==='collection_manager'?'<button data-route="harvests">↗ <span>Examiner les demandes</span> →</button><button data-route="tours">◷ <span>Planifier une tournée</span> →</button><button data-route="alerts">! <span>Traiter les alertes</span> →</button>':S.user.role==='team_lead'?'<button data-route="tours">◷ <span>Mes tournées</span> →</button><button data-route="tracking">＋ <span>Saisir une récolte</span> →</button>':S.user.role==='logistics_manager'?'<button data-route="resources">♙ <span>Gérer les ressources</span> →</button><button data-route="calendar">▦ <span>Calendrier de disponibilité</span> →</button>':S.user.role==='mill_manager'?'<button data-route="mill">◉ <span>Réceptions du pressoir</span> →</button>':'<button data-route="accounts">♙ <span>Gérer les adhésions</span> →</button><button data-route="settings">⚙ <span>Paramètres</span> →</button>')+'</div></article><article class="panel accent-panel"><div class="eyebrow">UN COUP DE MAIN ?</div><h2>Un doute sur la prochaine étape ?</h2><p>L’assistant OliveConnect peut expliquer les parcours et les outils disponibles.</p><button class="btn light" data-route="help">Poser une question →</button></article></div>';
-    return section('Tableau de bord','Une vue d’ensemble adaptée à votre rôle dans la coopérative.',base+detail);
+    const performancePanel=performance?'<section class="performance-panel" aria-labelledby="performance-title"><div class="performance-heading"><div><div class="eyebrow">SUIVI DES PERFORMANCES</div><h2 id="performance-title">La campagne, en chiffres</h2><p>Rendement par hectare, délai des tournées et taux de remplissage des bennes.</p></div><div class="performance-actions"><label>Période<select id="performance-period"><option value="season" selected>Campagne en cours</option><option value="month">30 derniers jours</option><option value="all">Toutes les données</option></select></label><button class="btn small" data-action="xml-export" data-period="season">Exporter le bilan XML</button></div></div><div id="performance-content">'+performanceMarkup(performance)+'</div></section>':'';
+    return section('Tableau de bord','Une vue d’ensemble adaptée à votre rôle dans la coopérative.',performancePanel+base+detail);
+  }
+  function performanceMarkup(data){
+    if(!data?.has_data)return '<div class="performance-empty"><span>◌</span><b>Aucune donnée sur cette période</b><small>Les indicateurs apparaîtront après la saisie de récoltes et la clôture de tournées.</small></div>';
+    const yieldText=data.yield_kg_ha==null?'—':num(Math.round(data.yield_kg_ha))+' kg/ha';
+    const delayText=data.average_delay_hours==null?'—':Number(data.average_delay_hours).toLocaleString('fr-FR',{maximumFractionDigits:1})+' h';
+    const fillText=data.bin_fill_percent==null?'—':Number(data.bin_fill_percent).toLocaleString('fr-FR',{maximumFractionDigits:1})+'%';
+    const max=Math.max(1,...(data.weekly||[]).map(x=>Number(x.harvested_kg)||0));
+    const bars=(data.weekly||[]).map(x=>'<div class="performance-bar-col"><span>'+num(Math.round(x.harvested_kg))+' kg</span><i style="height:'+Math.max(4,(x.harvested_kg/max)*100)+'%"></i><small>'+frdate(x.week_start)+'</small></div>').join('');
+    return '<div class="performance-stats"><article><span class="perf-icon">↗</span><small>RENDEMENT MOYEN</small><b>'+yieldText+'</b><em>'+num(data.orchards_measured)+' verger(s) mesuré(s)</em></article><article><span class="perf-icon">◷</span><small>DÉLAI DE TOURNÉE</small><b>'+delayText+'</b><em>'+num(data.completed_tours)+' tournée(s) terminée(s)</em></article><article><span class="perf-icon">◉</span><small>REMPLISSAGE DES BENNES</small><b>'+fillText+'</b><em>'+num(data.bins_measured)+' chargement(s) mesuré(s)</em></article></div><div class="performance-chart"><div class="performance-chart-heading"><div><b>Quantités récoltées</b><small>'+num(Math.round(data.harvested_kg))+' kg · '+esc(data.start_date?frdate(data.start_date)+' – ':'')+frdate(data.end_date)+'</small></div><span>kg / semaine</span></div><div class="performance-bars" role="img" aria-label="Quantités de récoltes enregistrées par semaine">'+bars+'</div></div>';
+  }
+  async function loadPerformancePanel(period){
+    const target=$('#performance-content');if(!target)return;target.innerHTML='<div class="performance-empty"><span class="loading"><span></span></span><b>Calcul des indicateurs…</b></div>';
+    try{target.innerHTML=performanceMarkup(await get('/api/performance?period='+encodeURIComponent(period)))}catch(e){target.innerHTML='<div class="performance-empty"><b>'+esc(e.message)+'</b></div>'}
   }
   async function orchardsView() {
     const data=await get(S.user?.role==='farmer'?'/api/orchards/mine':'/api/orchards'), rows=data.map(o=>tr(['<b>'+esc(o.name)+'</b><small>'+esc(o.owner_name||'Mon exploitation')+'</small>',esc(o.variety||'—'),num(o.area_ha)+' ha',o.maturity_score==null?'Non mesurée':Math.round(o.maturity_score*100)+'%',badge(o.status),'<button class="text-link" data-action="orchard-status" data-id="'+o.id+'" data-status="'+esc(o.status==='attention'?'available':'attention')+'">Modifier le suivi</button>']));
@@ -148,7 +183,8 @@
   async function harvestsView() {
     const d=await get('/api/harvests'), role=S.user.role, orchards=role==='farmer'?await get('/api/orchards/mine'):[], leads=(role==='collection_manager'||role==='admin')?await get('/api/staff?role=team_lead'):[];
     const rows=d.map(h=>{
-      const action=role==='collection_manager'||role==='admin'? (h.status==='pending_review'?'<button class="btn small primary" data-action="decision" data-id="'+h.id+'" data-decision="approved">Valider</button> <button class="btn small danger" data-action="decision" data-id="'+h.id+'" data-decision="rejected">Refuser</button>':'—') : role==='farmer'&&['pending_review','approved','scheduled'].includes(h.status)?'<button class="text-link" data-action="cancel-harvest" data-id="'+h.id+'">Annuler</button>':'—';
+      const editable=role==='farmer'&&['pending_review','approved','scheduled'].includes(h.status)&&!['in_progress','completed'].includes(h.tour_status);
+      const action=role==='collection_manager'||role==='admin'? (h.status==='pending_review'?'<button class="btn small primary" data-action="decision" data-id="'+h.id+'" data-decision="approved">Valider</button> <button class="btn small danger" data-action="decision" data-id="'+h.id+'" data-decision="rejected">Refuser</button>':'—') : editable?'<div class="harvest-actions"><button class="text-link" data-action="edit-harvest" data-id="'+h.id+'" data-date="'+esc(h.desired_date)+'" data-kg="'+esc(h.estimated_kg)+'">Modifier</button><button class="text-link danger-link" data-action="cancel-harvest" data-id="'+h.id+'">Annuler</button></div>':'—';
       return tr(['#'+h.id+' · '+esc(h.orchard_name),esc(h.farmer_name||''),frdate(h.desired_date),num(h.estimated_kg)+' kg',badge(h.status),action])
     });
     const own=role==='farmer'?form('Déclarer une demande',select('Verger','orchard_id',orchards.map(o=>[o.id,o.name]))+select('Type de récolte','harvest_type',[['planned','Planifiée'],['urgent','Urgente']])+input('Date souhaitée','desired_date','date',{required:true,value:future()})+input('Volume estimé (kg)','estimated_kg','number',{required:true,min:'1',step:'1'}),'Envoyer la demande'):'';
@@ -183,8 +219,15 @@
     return section('Suivi de récolte','Avancement des équipes et quantités relevées sur le terrain.','<div class="panel"><div class="panel-head"><div><div class="eyebrow">EN COURS</div><h2>Tournées actives</h2></div></div>'+table(['Tournée','Date','Chef d’équipe','État'],rows)+'</div><div class="content-gap">'+extra+'</div>');
   }
   async function resourcesView() {
-    const d=await get('/api/resources'), rows=d.map(r=>tr([esc(r.code),esc(r.name),esc({worker:'Équipe',tractor:'Tracteur',bin:'Benne',equipment:'Matériel'}[r.kind]||r.kind),r.kind==='bin'?num(r.capacity_kg)+' kg':num(r.quantity),badge(r.state),S.user.role==='logistics_manager'||S.user.role==='admin'?'<button class="text-link" data-action="resource-toggle" data-id="'+r.id+'" data-name="'+esc(r.name)+'" data-state="'+(r.state==='available'?'maintenance':'available')+'" data-qty="'+r.quantity+'" data-cap="'+r.capacity_kg+'">Changer l’état</button>':'—']));
-    return section('Ressources','Suivez les équipes, véhicules, bennes et équipements disponibles.','<div class="panel">'+table(['Code','Ressource','Type','Capacité / quantité','État','Action'],rows)+'</div>'+(S.user.role==='logistics_manager'||S.user.role==='admin'?'<div class="content-gap">'+form('Ajouter une ressource',select('Type','kind',[['worker','Équipe'],['tractor','Tracteur'],['bin','Benne'],['equipment','Équipement']])+input('Code unique','code','text',{required:true})+input('Nom','name','text',{required:true})+input('Capacité (kg)','capacity_kg','number',{min:'0',step:'1',value:'0'})+input('Quantité','quantity','number',{min:'1',value:'1'})+input('Spécialité','specialty')+input('Plaque du véhicule','plate')+textarea('Notes','notes',false),'Ajouter')+'</div>':''));
+    const d=await get('/api/resources'), manager=['logistics_manager','admin'].includes(S.user.role);
+    S.resourceRecords=d;
+    const kindName={worker:'Ouvrier',tractor:'Tracteur',bin:'Benne',equipment:'Matériel'};
+    const detail=r=>r.kind==='worker'?(r.specialty||'Compétence à préciser')+(r.availability_start?' · '+frdate(r.availability_start)+' – '+frdate(r.availability_end):''):r.kind==='tractor'?(r.plate||'Immatriculation à préciser'):r.kind==='bin'?num(r.capacity_kg)+' kg':'Quantité · '+num(r.quantity);
+    const rows=d.map(r=>tr(['<b>'+esc(r.code)+'</b><small>'+esc(detail(r))+'</small>','<b>'+esc(r.name)+'</b><small>'+esc(r.notes||'')+'</small>',esc(kindName[r.kind]||r.kind),r.kind==='bin'?num(r.capacity_kg)+' kg':num(r.quantity),badge(r.state),manager?'<div class="resource-row-actions"><button class="text-link" data-action="edit-resource" data-id="'+r.id+'">Modifier</button><button class="text-link danger-link" data-action="delete-resource" data-id="'+r.id+'" data-name="'+esc(r.name)+'">Retirer</button></div>':'—']));
+    const fields=select('Type de ressource','kind',[['worker','Ouvrier'],['tractor','Tracteur'],['bin','Benne'],['equipment','Matériel']])+input('Code unique','code','text',{required:true})+input('Nom complet / désignation','name','text',{required:true})+input('Spécialité ou compétence','specialty')+input('Immatriculation','plate')+input('Capacité (kg)','capacity_kg','number',{min:'0',step:'.1',value:'0'})+input('Quantité en stock','quantity','number',{required:true,min:'1',step:'1',value:'1'})+select('État','state',[['available','Disponible'],['unavailable','Indisponible'],['maintenance','Maintenance']])+input('Disponible à partir du','availability_start','date')+input('Disponible jusqu’au','availability_end','date')+textarea('Notes','notes',false);
+    const create=manager?'<div class="content-gap">'+form('Ajouter un ouvrier, véhicule, benne ou matériel',fields,'Ajouter la ressource')+'</div>':'';
+    const exportButton=manager?'<button class="btn small" data-action="resource-export">Exporter les ressources XML (XSD)</button>':'';
+    return section('Ressources','Gérez ouvriers, tracteurs, bennes et matériel; les suppressions de ressources déjà affectées sont protégées.', '<div class="panel"><div class="panel-head"><div><div class="eyebrow">PARC DE LA COOPÉRATIVE</div><h2>Ressources enregistrées</h2></div>'+exportButton+'</div>'+table(['Code / caractéristiques','Ressource','Type','Capacité / stock','État','Actions'],rows)+'</div>'+create);
   }
   async function calendarView() {
     const d=await get('/api/calendar'), resources=await get('/api/resources');
@@ -202,7 +245,12 @@
     return section('Réceptions du pressoir','Confirmez l’arrivée des bennes, saisissez les pesées et consultez les capacités.','<div class="panel">'+table(['Benne','Tournée','Date','État','Réception / pesée'],drows)+'</div><div class="content-gap">'+formWeight+'</div><div class="content-gap panel"><h2>Capacité du pressoir</h2>'+table(['Site','Capacité','Période'],capsRows)+'</div>'+capForm);
   }
   async function mapView() {
-    return section('Carte interactive des vergers','Consultez les vergers partagés, leur variété et leur état. Les parcelles privées ne sont pas visibles aux visiteurs.','<div class="map-public-note"><span class="map-pin">●</span><span><b>Carte publique</b><small>Sélectionnez un point ou une fiche pour voir les informations du verger.</small></span></div><div id="map" class="map-canvas" role="application" aria-label="Carte interactive des vergers"></div><div class="map-list-heading"><h2>Vergers partagés</h2><span id="map-count" class="visitor-chip">Chargement…</span></div><div id="map-list" class="map-list"></div>');
+    const weatherAccess=['farmer','collection_manager','team_lead','admin'].includes(S.user?.role);
+    const filters='<label class="map-filter"><span>Statut de récolte</span><select id="map-filter-status" data-map-filter="status"><option value="all">Tous les statuts</option><option value="not_scheduled">Sans collecte</option><option value="pending_review">À examiner</option><option value="approved">Validée</option><option value="scheduled">Planifiée</option><option value="in_progress">En cours</option><option value="completed">Terminée</option></select></label><label class="map-filter"><span>Variété d’olive</span><select id="map-filter-variety" data-map-filter="variety"><option value="all">Toutes les variétés</option></select></label><label class="map-filter"><span>Maturité</span><select id="map-filter-maturity" data-map-filter="maturity"><option value="all">Tous les niveaux</option><option value="ready">Prête selon le seuil</option><option value="not-ready">Sous le seuil</option><option value="unknown">Non mesurée</option></select></label>';
+    const layers='<div class="map-layer-controls"><div class="eyebrow">COUCHES DE DONNÉES</div><button type="button" class="map-layer active" data-action="map-layer" data-layer="maturity"><span class="layer-symbol maturity-symbol">◉</span><span><b>Maturité</b><small>Mesures et seuil variétal</small></span><i>✓</i></button>'+(weatherAccess?'<button type="button" class="map-layer" data-action="map-layer" data-layer="weather"><span class="layer-symbol weather-symbol">☂</span><span><b>Météo</b><small>Dernier flux XML par verger</small></span><i></i></button>':'')+'</div>';
+    const detail='<article id="map-detail" class="map-detail"><div class="map-detail-empty"><span class="map-detail-icon">⌖</span><b>Choisissez un verger</b><small>Sa maturité, sa variété et le statut de sa récolte apparaîtront ici.</small></div></article>';
+    const html='<div class="map-intro-strip"><span class="map-live-dot"></span><div><b>Carte de la campagne</b><small>Les fiches se mettent à jour avec les mesures importées et les demandes de récolte.</small></div><span id="map-count" class="map-count-pill">Chargement…</span></div><div class="map-workbench"><aside class="map-sidebar"><section class="map-control-card"><div class="map-sidebar-title"><div><div class="eyebrow">EXPLORER</div><h2>Filtres</h2></div><button class="text-link" data-action="map-reset">Réinitialiser</button></div>'+filters+'</section>'+layers+detail+'<section class="map-orchards-panel"><div class="map-list-heading"><div><div class="eyebrow">VERGERS VISIBLES</div><h2>Liste des vergers</h2></div></div><div id="map-list" class="map-list" aria-live="polite"></div></section></aside><section class="map-main-panel"><div class="map-main-toolbar"><span><b>Région de Sfax</b><small>Fond OpenStreetMap · positions déclarées</small></span><button type="button" class="map-home-control" data-action="map-home" aria-label="Recentrer la carte">⌖ <span>Recentrer</span></button></div><div id="map" class="map-canvas" role="application" aria-label="Carte interactive des vergers"></div><div class="map-footer-line"><span class="map-live-dot"></span><span id="map-feedback" aria-live="polite">Cliquez sur un marqueur pour afficher sa fiche.</span><span class="map-attribution">© OpenStreetMap</span></div></section></div>';
+    return section('Carte des vergers','Touchez un verger pour consulter sa maturité, sa variété et le statut de récolte. Les emplacements privés restent cachés aux visiteurs.',html);
   }
   async function notificationsView() {
     const d=await get('/api/notifications');
@@ -213,11 +261,11 @@
 
   async function accountsView() {
     const [users,requests]=await Promise.all([get('/api/users'),get('/api/registration-requests')]);
-    const urows=users.map(x=>tr([esc(x.name),esc(x.email),esc(ROLES[x.role]||x.role),x.active?'Actif':'Désactivé',frdate(x.created_at?.slice(0,10))]));
+    const urows=users.map(x=>tr([esc(x.name),esc(x.email),esc(ROLES[x.role]||x.role),x.active?'Actif':'Désactivé',frdate(x.created_at?.slice(0,10)),Number(x.id)===Number(S.user.id)?'<span class="muted">Compte actuel</span>':'<button class="text-link" data-action="edit-user" data-id="'+x.id+'">Gérer les droits</button>']));
     const rrows=requests.map(x=>tr(['<b>'+esc(x.name)+'</b><small>'+esc(x.email)+' · '+esc(x.phone||'—')+'</small>',esc(x.orchard_summary),badge(x.status),x.status==='pending'?'<button class="btn small primary" data-action="approve" data-id="'+x.id+'">Approuver</button> <button class="btn small danger" data-action="reject" data-id="'+x.id+'">Refuser</button>':'—']));
     const pendingCount=requests.filter(x=>x.status==='pending').length;
     const usersForm=form('Créer un compte équipe',input('Nom complet','name','text',{required:true})+input('Adresse e-mail','email','email',{required:true})+input('Mot de passe (12 caractères minimum)','password','password',{required:true})+select('Rôle','role',[['collection_manager',ROLES.collection_manager],['team_lead',ROLES.team_lead],['logistics_manager',ROLES.logistics_manager],['mill_manager',ROLES.mill_manager],['admin',ROLES.admin]]),'Créer le compte');
-    return section('Validation des comptes','Les demandes des visiteurs arrivent ici. Validez-les avant de créer leur accès agriculteur.','<div class="account-review-banner"><span class="review-count">'+pendingCount+'</span><div><b>'+pendingCount+' demande'+(pendingCount===1?'':'s')+' en attente</b><small>Les nouveaux comptes agriculteurs sont activés uniquement après votre approbation.</small></div></div><div class="panel"><div class="panel-head"><div><div class="eyebrow">ESPACE ADMINISTRATEUR</div><h2>Demandes d’adhésion</h2></div></div>'+table(['Candidat et contact','Exploitation / vergers','État','Décision'],rrows)+'</div><div class="content-gap">'+usersForm+'</div><div class="content-gap panel"><h2>Comptes actifs</h2>'+table(['Nom','E-mail','Rôle','État','Créé le'],urows)+'</div>');
+    return section('Validation des comptes','Examinez les adhésions, créez les comptes équipe et gérez les rôles et accès.','<div class="account-review-banner"><span class="review-count">'+pendingCount+'</span><div><b>'+pendingCount+' demande'+(pendingCount===1?'':'s')+' en attente</b><small>Les nouveaux comptes agriculteurs sont activés uniquement après votre approbation.</small></div></div><div class="panel"><div class="panel-head"><div><div class="eyebrow">ESPACE ADMINISTRATEUR</div><h2>Demandes d’adhésion</h2></div></div>'+table(['Candidat et contact','Exploitation / vergers','État','Décision'],rrows)+'</div><div class="content-gap">'+usersForm+'</div><div class="content-gap panel"><h2>Comptes et droits</h2>'+table(['Nom','E-mail','Rôle','État','Créé le','Accès'],urows)+'</div>');
   }
   async function settingsView() {
     const d=await get('/api/settings');
@@ -261,21 +309,87 @@
   async function initMap() {
     const host=$('#map'); if(!host)return;
     try {
-      const places=await get('/api/map'), list=$('#map-list');
-      const count=$('#map-count'); if(count)count.textContent=places.length+' verger'+(places.length===1?'':'s');
-      list.innerHTML=places.length?places.map(p=>'<article class="map-place"><span class="map-pin">●</span><div class="map-place-copy"><b>'+esc(p.name)+'</b><small>'+esc(p.variety||'Variété non précisée')+' · '+esc(statusLabel[p.status]||p.status)+(p.maturity_score==null?'':' · maturité '+Math.round(p.maturity_score*100)+'%')+'</small></div><button class="text-link" data-action="focus-orchard" data-id="'+esc(p.id)+'">Voir la fiche</button>'+(['team_lead','collection_manager','admin'].includes(S.user?.role)?'<button class="text-link" data-action="orchard-status" data-id="'+p.id+'" data-status="'+(p.status==='in_progress'?'completed':p.status==='completed'?'available':'in_progress')+'">Mettre à jour</button>':'')+'</article>').join(''):'<div class="empty">Aucun verger partagé pour le moment.</div>';
-      if(!window.L){host.innerHTML='<div class="map-fallback">La carte nécessite une connexion pour charger ses tuiles. Les vergers partagés sont listés ci-dessous.</div>';return}
-      const map=L.map(host).setView([34.74,10.76],9);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
-      S.map=map; S.mapMarkers={};
+      const places=await get('/api/map'); S.mapPlaces=places; S.selectedMapId=null; S.mapMarkers={};
+      const varieties=[...new Set(places.map(p=>p.variety).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+      const varietySelect=$('#map-filter-variety'); if(varietySelect)varietySelect.innerHTML='<option value="all">Toutes les variétés</option>'+varieties.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
+      if(!window.L){host.innerHTML='<div class="map-fallback"><span class="map-fallback-icon">⌖</span><b>Fond cartographique indisponible</b><span>La liste reste consultable et filtrable ci-dessous.</span></div>';renderMapList();return}
+      const map=L.map(host,{zoomControl:false,scrollWheelZoom:true}).setView([34.74,10.76],10);
+      L.control.zoom({position:'topright'}).addTo(map);
+      const tiles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+      tiles.on('tileerror',()=>{const note=$('#map-feedback');if(note)note.textContent='Le fond de carte est momentanément indisponible; la liste reste accessible.'});
+      S.map=map;
       const coords=[];
-      places.forEach(p=>{if(p.latitude==null||p.longitude==null)return;const color=p.status==='completed'?'#ffffff':p.status==='in_progress'?'#91ae6d':p.status==='attention'?'#d6a13f':'#35582b';const marker=L.circleMarker([p.latitude,p.longitude],{radius:10,color:'#304f26',weight:3,fillColor:color,fillOpacity:1}).addTo(map);marker.bindPopup('<b>'+esc(p.name)+'</b><br>'+esc(p.variety||'Variété non précisée')+'<br>'+esc(statusLabel[p.status]||p.status)+(p.maturity_score==null?'':' · maturité '+Math.round(p.maturity_score*100)+'%'));S.mapMarkers[p.id]=marker;coords.push([p.latitude,p.longitude])});
-      if(coords.length>1)map.fitBounds(coords,{padding:[25,25]});else if(coords.length===1)map.setView(coords[0],13);
+      places.forEach(p=>{
+        if(p.latitude==null||p.longitude==null)return;
+        const marker=L.marker([p.latitude,p.longitude],{icon:mapMarkerIcon(p),title:p.name,alt:'Verger '+p.name,keyboard:true}).addTo(map);
+        marker.on('click',()=>selectMapOrchard(p.id,false));
+        S.mapMarkers[p.id]=marker; coords.push([p.latitude,p.longitude]);
+      });
+      if(coords.length>1)map.fitBounds(coords,{padding:[45,45],maxZoom:12});else if(coords.length===1)map.setView(coords[0],13);
+      renderMapList();filterMapPlaces();
     }catch(e){host.innerHTML='<div class="map-fallback">'+esc(e.message)+'</div>'}
+  }
+
+  function mapHarvestStatus(p){return statusLabel[p.harvest_status]||'Aucune collecte'}
+  function mapMarkerIcon(p){
+    const status=['pending_review','approved','scheduled','in_progress','completed'].includes(p.harvest_status)?p.harvest_status:(p.status==='attention'?'attention':'not_scheduled');
+    const maturity=p.maturity_score==null?'—':Math.round(Number(p.maturity_score)*100)+'%';
+    const ready=p.maturity_score!=null&&Number(p.maturity_score)>=Number(p.maturity_optimal||.72);
+    const selected=String(S.selectedMapId)===String(p.id)?' selected':'';
+    const ring=S.mapLayers.maturity?(ready?' ready':''):' no-ring';
+    const weather=S.mapLayers.weather&&p.weather_rain_mm!=null?'<span class="map-weather-chip">☂ '+esc(num(p.weather_rain_mm))+' mm</span>':'';
+    return L.divIcon({className:'orchard-marker-wrap',iconSize:[44,48],iconAnchor:[22,24],html:'<span class="orchard-marker status-'+esc(status)+selected+ring+'"><span class="marker-pulse"></span><span class="marker-core">'+esc(maturity)+'</span><span class="marker-name">'+esc(p.name)+'</span>'+weather+'</span>'});
+  }
+  function mapFilteredPlaces(){
+    const status=$('#map-filter-status')?.value||'all', variety=$('#map-filter-variety')?.value||'all', maturity=$('#map-filter-maturity')?.value||'all';
+    return S.mapPlaces.filter(p=>{
+      const pStatus=p.harvest_status||'not_scheduled';
+      if(status!=='all'&&pStatus!==status)return false;
+      if(variety!=='all'&&p.variety!==variety)return false;
+      const has=p.maturity_score!=null, ready=has&&Number(p.maturity_score)>=Number(p.maturity_optimal||.72);
+      if(maturity==='ready'&&!ready||maturity==='not-ready'&&(!has||ready)||maturity==='unknown'&&has)return false;
+      return true;
+    });
+  }
+  function renderMapList(){
+    const list=$('#map-list'); if(!list)return;
+    const visible=mapFilteredPlaces();
+    list.innerHTML=visible.length?visible.map(p=>'<button type="button" class="map-result '+(String(S.selectedMapId)===String(p.id)?'selected':'')+'" data-action="focus-orchard" data-id="'+esc(p.id)+'"><span class="map-result-dot status-'+esc(p.harvest_status||'not_scheduled')+'"></span><span class="map-result-text"><b>'+esc(p.name)+'</b><small>'+esc(p.variety||'Variété non précisée')+' · '+esc(mapHarvestStatus(p))+'</small></span><span class="map-result-maturity">'+(p.maturity_score==null?'—':Math.round(Number(p.maturity_score)*100)+'%')+'</span><span class="map-result-arrow">↗</span></button>').join(''):'<div class="map-empty-state"><span>⌖</span><b>'+(S.mapPlaces.length?'Aucun verger ne correspond':'Aucun verger partagé pour le moment')+'</b><small>'+(S.mapPlaces.length?'Modifiez vos filtres pour revoir les résultats.':'Les vergers partagés apparaîtront ici après publication par la coopérative.')+'</small></div>';
+  }
+  function mapDetailMarkup(p){
+    if(!p)return '<div class="map-detail-empty"><span class="map-detail-icon">⌖</span><b>Choisissez un verger</b><small>Sa maturité, sa variété et le statut de sa récolte apparaîtront ici.</small></div>';
+    const score=p.maturity_score==null?null:Math.round(Number(p.maturity_score)*100), optimum=Math.round(Number(p.maturity_optimal||.72)*100);
+    const weather=S.mapLayers.weather?'<div class="map-weather-detail"><span>☂</span><div><b>'+(p.weather_rain_mm==null?'Aucune mesure météo importée':esc(num(p.weather_rain_mm))+' mm de pluie · '+esc(num(p.weather_temperature_c))+'°C')+'</b><small>'+(p.weather_observed_at?'Dernier relevé · '+esc(p.weather_observed_at.replace('T',' ').slice(0,16)):'Flux météo XML en attente')+'</small></div></div>':'';
+    const canUpdate=['team_lead','collection_manager','admin'].includes(S.user?.role);
+    const next=p.status==='in_progress'?'completed':p.status==='completed'?'available':'in_progress';
+    return '<div class="map-detail-head"><div><div class="eyebrow">FICHE DU VERGER</div><h3>'+esc(p.name)+'</h3></div><span class="map-detail-orchard-mark">♧</span></div><div class="map-status-line"><span class="map-result-dot status-'+esc(p.harvest_status||'not_scheduled')+'"></span><span><small>STATUT DE LA RÉCOLTE</small><b>'+esc(mapHarvestStatus(p))+'</b></span></div><div class="map-detail-grid"><div><small>VARIÉTÉ</small><b>'+esc(p.variety||'Non précisée')+'</b></div><div><small>DATE SOUHAITÉE</small><b>'+esc(p.harvest_date?frdate(p.harvest_date):'—')+'</b></div><div><small>SUPERFICIE</small><b>'+num(p.area_ha)+' ha</b></div><div><small>PARCELLES</small><b>'+num(p.plot_count||0)+'</b></div></div><div class="maturity-meter"><div class="maturity-meter-head"><span><small>MATURITÉ</small><b>'+(score==null?'Non mesurée':score+'%')+'</b></span><span><small>SEUIL '+(p.maturity_uses_variety_optimum?'VARIÉTAL':'COOPÉRATIF')+'</small><b>'+optimum+'%</b></span></div><div class="maturity-track"><i style="width:'+(score==null?0:Math.max(0,Math.min(100,score)))+'%"></i><em style="left:'+optimum+'%"></em></div><small>'+(p.maturity_observed_at?'Mesurée le '+esc(p.maturity_observed_at.replace('T',' ').slice(0,16)):'Aucune mesure de maturité reçue')+'</small></div>'+weather+(canUpdate?'<button class="btn small map-status-action" data-action="orchard-status" data-id="'+esc(p.id)+'" data-status="'+next+'">Mettre à jour le statut du verger</button>':'');
+  }
+  function selectMapOrchard(id,center=true){
+    const place=S.mapPlaces.find(p=>String(p.id)===String(id));if(!place)return;
+    S.selectedMapId=place.id;
+    const detail=$('#map-detail');if(detail)detail.innerHTML=mapDetailMarkup(place);
+    const marker=S.mapMarkers[place.id];if(marker){marker.setIcon(mapMarkerIcon(place));if(center&&S.map)S.map.setView(marker.getLatLng(),14,{animate:true})}
+    renderMapList();
+    const note=$('#map-feedback');if(note)note.textContent='Fiche affichée · '+place.name;
+  }
+  function filterMapPlaces(){
+    const visible=mapFilteredPlaces(), allowed=new Set(visible.map(p=>String(p.id)));
+    Object.entries(S.mapMarkers).forEach(([id,marker])=>{const show=allowed.has(String(id));marker.setOpacity(show?1:0);const el=marker.getElement();if(el)el.style.display=show?'':'none'});
+    const count=$('#map-count');if(count)count.textContent=visible.length+' / '+S.mapPlaces.length+' verger'+(S.mapPlaces.length===1?'':'s');
+    renderMapList();
   }
 
 
   async function submitForm(f) {
+    if(f.id==='harvest-edit-form'){
+      const d=formData(f);await patch('/api/harvests/'+encodeURIComponent(d.id),{desired_date:d.desired_date,estimated_kg:Number(d.estimated_kg)});finish('Collecte modifiée. Le responsable de collecte a été notifié.');return;
+    }
+    if(f.id==='resource-edit-form'){
+      const d=formData(f);['quantity','capacity_kg'].forEach(k=>d[k]=Number(d[k]));await patch('/api/resources/'+encodeURIComponent(d.id),d);finish('Ressource modifiée.');return;
+    }
+      if(f.id==='user-edit-form'){
+        const d=formData(f);await patch('/api/users/'+encodeURIComponent(d.id),{role:d.role,active:d.active==='true'});finish('Rôle et accès du compte mis à jour.');return;
+      }
     if(f.id==='chat-form'){await sendChat();return}
     const d=formData(f);
     for(const k of Object.keys(d)) {
@@ -361,6 +475,10 @@
     const field=decision==='approved'?'<label class="wide">Mot de passe initial (12 caractères minimum)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>':textarea('Motif du refus','note');
     root.innerHTML='<div class="dialog-backdrop"><section class="review-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title"><div class="dialog-head"><div><div class="eyebrow">COMPTES & ADHÉSIONS</div><h2 id="review-title">'+title+'</h2></div><button class="dialog-close" data-action="close-review" aria-label="Fermer">×</button></div><p>'+explanation+'</p><form class="panel-form" id="registration-review-form"><input type="hidden" name="id" value="'+esc(btn.dataset.id)+'"><input type="hidden" name="decision" value="'+decision+'"><div class="form-grid">'+field+'</div><div class="form-actions"><button type="button" class="btn ghost" data-action="close-review">Annuler</button><button type="submit" class="btn '+(decision==='approved'?'primary':'danger')+'">'+title+'</button></div></form></section></div>';
   }
+  function openHarvestEditor(btn){
+    const root=$('#dialog-root');
+    root.innerHTML='<div class="dialog-backdrop"><section class="review-dialog" role="dialog" aria-modal="true" aria-labelledby="harvest-edit-title"><div class="dialog-head"><div><div class="eyebrow">MODIFICATION · COLLECTE #'+esc(btn.dataset.id)+'</div><h2 id="harvest-edit-title">Modifier la collecte</h2></div><button class="dialog-close" data-action="close-harvest-editor" aria-label="Fermer">×</button></div><p>La date et la quantité peuvent être modifiées tant que la tournée n’a pas démarré. Le responsable de collecte sera notifié.</p><form class="panel-form" id="harvest-edit-form"><input type="hidden" name="id" value="'+esc(btn.dataset.id)+'"><div class="form-grid"><label>Date souhaitée<input name="desired_date" type="date" value="'+esc(btn.dataset.date)+'" min="'+today()+'" required></label><label>Quantité estimée (kg)<input name="estimated_kg" type="number" min="1" step="1" value="'+esc(btn.dataset.kg)+'" required></label></div><div class="form-actions"><button type="button" class="btn ghost" data-action="close-harvest-editor">Annuler</button><button type="submit" class="btn primary">Enregistrer les modifications</button></div></form></section></div>';
+  }
   async function harvestDecision(btn) {
     const decision=btn.dataset.decision, note=decision==='rejected'?(window.prompt('Motif du refus :')||''):'';
     if(decision==='rejected'&&!note.trim()){toast('Un motif est requis pour refuser la récolte.',true);return}
@@ -395,18 +513,44 @@
     try{await patch('/api/deliveries/receive',{id:Number(btn.dataset.id)});finish('Réception confirmée.')}
     catch(e){notifyError(e)}
   }
-  async function exportXml() {
+  async function exportXml(period='season') {
     try {
-      const r=await post('/api/xml/export/report',{}), pre=$('#xml-result');
+      const r=await post('/api/xml/export/report',{period}), pre=$('#xml-result');
       pre.hidden=false;pre.textContent=r.xml;
       const blob=new Blob([r.xml],{type:'application/xml;charset=utf-8'}), url=URL.createObjectURL(blob), a=document.createElement('a');
       a.href=url;a.download=r.filename;a.click();URL.revokeObjectURL(url);toast('Rapport XML généré et téléchargé.');
+    }catch(e){notifyError(e)}
+  }
+  async function openUserEditor(btn){
+    try{
+      const users=await get('/api/users'),u=users.find(x=>String(x.id)===String(btn.dataset.id));
+      if(!u){toast('Compte introuvable.',true);return}
+      const roles=Object.entries(ROLES).map(([key,label])=>'<option value="'+esc(key)+'" '+(u.role===key?'selected':'')+'>'+esc(label)+'</option>').join('');
+      const activeOptions=[['true','Actif'],['false','Désactivé']].map(([key,label])=>'<option value="'+key+'" '+(Boolean(u.active)===(key==='true')?'selected':'')+'>'+label+'</option>').join('');
+      $('#dialog-root').innerHTML='<div class="dialog-backdrop"><section class="review-dialog resource-editor" role="dialog" aria-modal="true" aria-labelledby="user-edit-title"><div class="dialog-head"><div><div class="eyebrow">COMPTE · '+esc(u.email)+'</div><h2 id="user-edit-title">Rôle et accès</h2></div><button class="dialog-close" data-action="close-user-editor" aria-label="Fermer">×</button></div><form class="panel-form" id="user-edit-form"><input type="hidden" name="id" value="'+u.id+'"><div class="form-grid"><label>Profil<select name="role" required>'+roles+'</select></label><label>Accès au compte<select name="active" required>'+activeOptions+'</select></label></div><p class="muted">Le compte sera déconnecté après modification pour appliquer immédiatement ses nouveaux droits.</p><div class="form-actions"><button type="button" class="btn ghost" data-action="close-user-editor">Annuler</button><button type="submit" class="btn primary">Enregistrer</button></div></form></section></div>';
     }catch(e){notifyError(e)}
   }
   async function toggleResource(btn) {
     const state=btn.dataset.state;
     try{await patch('/api/resources/'+btn.dataset.id,{name:btn.dataset.name,state,quantity:Number(btn.dataset.qty),capacity_kg:Number(btn.dataset.cap),active:true});finish('Disponibilité mise à jour.')}
     catch(e){notifyError(e)}
+  }
+  function openResourceEditor(btn){
+    const r=S.resourceRecords.find(x=>String(x.id)===String(btn.dataset.id));if(!r){toast('Ressource introuvable.',true);return}
+    const field=(label,name,type,value,required=false,extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value??'')+'" '+(required?'required ':'')+extra+'></label>';
+    const state='<label>État<select name="state" required>'+[['available','Disponible'],['unavailable','Indisponible'],['maintenance','Maintenance']].map(x=>'<option value="'+x[0]+'" '+(r.state===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label>';
+    const root=$('#dialog-root');
+    root.innerHTML='<div class="dialog-backdrop"><section class="review-dialog resource-editor" role="dialog" aria-modal="true" aria-labelledby="resource-edit-title"><div class="dialog-head"><div><div class="eyebrow">RESSOURCES · '+esc(r.code)+'</div><h2 id="resource-edit-title">Modifier '+esc(r.name)+'</h2></div><button class="dialog-close" data-action="close-resource-editor" aria-label="Fermer">×</button></div><form class="panel-form" id="resource-edit-form"><input type="hidden" name="id" value="'+r.id+'"><input type="hidden" name="kind" value="'+esc(r.kind)+'"><div class="form-grid">'+field('Nom complet / désignation','name','text',r.name,true)+'<label>Code<input value="'+esc(r.code)+'" disabled></label>'+field('Spécialité ou compétence','specialty','text',r.specialty)+field('Immatriculation','plate','text',r.plate)+field('Capacité (kg)','capacity_kg','number',r.capacity_kg,false,'min="0" step=".1"')+field('Quantité en stock','quantity','number',r.quantity,true,'min="1" step="1"')+state+field('Disponible à partir du','availability_start','date',r.availability_start)+field('Disponible jusqu’au','availability_end','date',r.availability_end)+'<label class="wide">Notes<textarea name="notes">'+esc(r.notes||'')+'</textarea></label></div><div class="form-actions"><button type="button" class="btn ghost" data-action="close-resource-editor">Annuler</button><button type="submit" class="btn primary">Enregistrer</button></div></form></section></div>';
+  }
+  async function deleteResource(btn){
+    if(!confirm('Retirer « '+btn.dataset.name+' » ? Les ressources liées à une tournée ou une réception sont protégées.'))return;
+    try{await del('/api/resources/'+encodeURIComponent(btn.dataset.id));finish('Ressource retirée du parc.')}catch(e){notifyError(e)}
+  }
+  async function exportResourcesXml(){
+    try{
+      const r=await post('/api/xml/export/resources',{}),blob=new Blob([r.xml],{type:'application/xml;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download=r.filename;a.click();URL.revokeObjectURL(url);toast('Export XML des ressources validé par XSD.');
+    }catch(e){notifyError(e)}
   }
   async function start() {
     try{await refreshSession()}catch{S.user=null;S.csrf='';S.demo=false}

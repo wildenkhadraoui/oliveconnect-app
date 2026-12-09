@@ -58,17 +58,46 @@ def orchard(db,oid,u):
     return r
 def visible_orchards(u):
     with database.connect() as db:
-        q="""SELECT o.id,o.name,o.latitude,o.longitude,o.area_ha,o.variety,o.status,o.maturity_score,
+        q="""SELECT o.id,o.owner_id,o.name,o.latitude,o.longitude,o.area_ha,o.variety,o.status,o.maturity_score,
                     o.publicly_visible,u.name AS owner_name
              FROM orchards o JOIN users u ON u.id=o.owner_id"""
         if not u: q+=" WHERE o.publicly_visible=1"
         elif u["role"]=="farmer": q+=" WHERE o.owner_id=? OR o.publicly_visible=1"
         q+=" ORDER BY o.name"
         result=rows(db.execute(q,(u["id"],) if u and u["role"]=="farmer" else ()).fetchall())
-        if not u:
-            public_fields={"id","name","latitude","longitude","area_ha","variety","status","maturity_score"}
-            return [{key:value for key,value in item.items() if key in public_fields} for item in result]
-        return result
+        default_row=db.execute("SELECT value FROM settings WHERE key='maturity_threshold'").fetchone()
+        default_optimal=float(default_row["value"]) if default_row else .72
+        weather_role=bool(u and u["role"] in ("farmer","collection_manager","team_lead","admin"))
+        public_fields={"id","name","latitude","longitude","area_ha","variety","status","maturity_score",
+                       "maturity_optimal","maturity_observed_at","harvest_status","harvest_date","plot_count","plot_area_ha"}
+        out=[]
+        for item in result:
+            oid=item["id"]
+            measurement=db.execute("SELECT score,observed_at FROM maturity_measurements WHERE orchard_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
+            if measurement:
+                item["maturity_score"]=measurement["score"]
+                item["maturity_observed_at"]=measurement["observed_at"]
+            variety=db.execute("SELECT optimal_maturity FROM olive_varieties WHERE lower(name)=lower(?)",(item["variety"],)).fetchone()
+            item["maturity_optimal"]=float(variety["optimal_maturity"]) if variety else default_optimal
+            item["maturity_uses_variety_optimum"]=bool(variety)
+            harvest=db.execute("SELECT status,desired_date FROM harvest_requests WHERE orchard_id=? AND status<>'cancelled' ORDER BY updated_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
+            item["harvest_status"]=harvest["status"] if harvest else "not_scheduled"
+            item["harvest_date"]=harvest["desired_date"] if harvest else None
+            plots=db.execute("SELECT COUNT(*) count,COALESCE(SUM(area_ha),0) area FROM plots WHERE orchard_id=?",(oid,)).fetchone()
+            item["plot_count"]=int(plots["count"])
+            item["plot_area_ha"]=float(plots["area"])
+            if weather_role:
+                weather=db.execute("SELECT rain_mm,temperature_c,observed_at FROM weather_measurements WHERE orchard_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",(oid,)).fetchone()
+                item["weather_rain_mm"]=weather["rain_mm"] if weather else None
+                item["weather_temperature_c"]=weather["temperature_c"] if weather else None
+                item["weather_observed_at"]=weather["observed_at"] if weather else None
+            owner_is_self=bool(u and u["role"]=="farmer" and item["owner_id"]==u["id"])
+            if not u or (u["role"]=="farmer" and not owner_is_self):
+                item={key:value for key,value in item.items() if key in public_fields}
+            else:
+                item.pop("owner_id",None)
+            out.append(item)
+        return out
 def harvests(u):
     with database.connect() as db:
         q="""SELECT h.*,o.name orchard_name,u.name farmer_name,t.scheduled_date,t.status tour_status
@@ -98,18 +127,25 @@ def tours(u):
         return rows(db.execute(q+" GROUP BY t.id ORDER BY t.scheduled_date DESC",args).fetchall())
 def maturity_issues(db,ids):
     row=db.execute("SELECT value FROM settings WHERE key='maturity_threshold'").fetchone()
-    threshold=float(row["value"]) if row else .72
+    default_threshold=float(row["value"]) if row else .72
     out=[]
     for hid in ids:
-        r=db.execute("""SELECT h.id,h.desired_date,o.name,o.maturity_score FROM harvest_requests h
-                        JOIN orchards o ON o.id=h.orchard_id WHERE h.id=?""",(hid,)).fetchone()
+        r=db.execute("""SELECT h.id,h.desired_date,o.name,o.maturity_score,o.variety,
+                               COALESCE(v.optimal_maturity,?) threshold
+                        FROM harvest_requests h JOIN orchards o ON o.id=h.orchard_id
+                        LEFT JOIN olive_varieties v ON lower(v.name)=lower(o.variety) WHERE h.id=?""",
+                     (default_threshold,hid)).fetchone()
+        threshold=float(r["threshold"]) if r else default_threshold
         if r and (r["maturity_score"] is None or r["maturity_score"]<threshold):
             out.append({"harvest_id":hid,"orchard":r["name"],"maturity":r["maturity_score"],
-                        "threshold":threshold,"suggested_date":(date.fromisoformat(r["desired_date"])+timedelta(days=7)).isoformat()})
+                        "variety":r["variety"],"threshold":threshold,
+                        "suggested_date":(date.fromisoformat(r["desired_date"])+timedelta(days=7)).isoformat()})
     return out
 def resource_check(db,rid,tid,day,qty):
     r=db.execute("SELECT * FROM resources WHERE id=? AND active=1",(rid,)).fetchone()
     if not r or r["state"]!="available": raise APIError(409,"Ressource indisponible.")
+    if r["availability_start"] and day<r["availability_start"] or r["availability_end"] and day>r["availability_end"]:
+        raise APIError(409,f"{r['name']} n’est pas disponible sur cette période.")
     if db.execute("SELECT 1 FROM resource_blocks WHERE resource_id=? AND start_date<=? AND end_date>=?",(rid,day,day)).fetchone():
         raise APIError(409,f"{r['name']} est bloqué sur cette date.")
     clash=db.execute("""SELECT t.id FROM assignments a JOIN tours t ON t.id=a.tour_id
@@ -121,6 +157,53 @@ def resource_check(db,rid,tid,day,qty):
                            WHERE a.resource_id=? AND t.id<>? AND t.scheduled_date=? AND t.status NOT IN ('completed','cancelled')""",
                         (rid,tid,day)).fetchone()[0]
         if used+qty>r["quantity"]: raise APIError(409,f"Stock insuffisant : {r['name']}.")
+
+def performance_metrics(db,period):
+    today=date.today()
+    if period=="month": start=today-timedelta(days=30)
+    elif period=="season": start=date(today.year if today.month>=10 else today.year-1,10,1)
+    elif period=="all": start=None
+    else: raise APIError(400,"Période de tableau de bord invalide.")
+    date_filter=" AND date(he.created_at)>=?" if start else ""
+    args=(start.isoformat(),) if start else ()
+    entries=rows(db.execute("""SELECT he.orchard_id,he.quantity_kg,he.bin_id,he.tour_id,he.created_at,o.area_ha
+                               FROM harvest_entries he JOIN orchards o ON o.id=he.orchard_id
+                               WHERE 1=1"""+date_filter,args).fetchall())
+    total_kg=sum(float(e["quantity_kg"]) for e in entries)
+    orchard_areas={e["orchard_id"]:float(e["area_ha"]) for e in entries}
+    total_area=sum(orchard_areas.values())
+    yield_per_ha=total_kg/total_area if total_area else None
+    tour_filter=" AND date(completed_at)>=?" if start else ""
+    tour_args=(start.isoformat(),) if start else ()
+    tours_done=rows(db.execute("SELECT started_at,completed_at FROM tours WHERE status='completed' AND completed_at IS NOT NULL"+tour_filter,tour_args).fetchall())
+    durations=[]
+    for tour in tours_done:
+        try:
+            seconds=(datetime.fromisoformat(tour["completed_at"])-datetime.fromisoformat(tour["started_at"])).total_seconds()
+            if seconds>=0: durations.append(seconds/3600)
+        except (TypeError,ValueError):
+            continue
+    average_delay=sum(durations)/len(durations) if durations else None
+    fill_rows=db.execute("""SELECT he.tour_id,he.bin_id,SUM(he.quantity_kg) used,r.capacity_kg
+                            FROM harvest_entries he JOIN resources r ON r.id=he.bin_id
+                            WHERE r.kind='bin'"""+date_filter+" GROUP BY he.tour_id,he.bin_id",args).fetchall()
+    fills=[float(r["used"])/float(r["capacity_kg"])*100 for r in fill_rows if r["capacity_kg"] and r["capacity_kg"]>0]
+    fill_percent=sum(fills)/len(fills) if fills else None
+    week_start=today-timedelta(days=35)
+    week_start-=timedelta(days=week_start.weekday())
+    weekly={ (week_start+timedelta(weeks=i)).isoformat():0.0 for i in range(6) }
+    for row in db.execute("SELECT quantity_kg,created_at FROM harvest_entries WHERE date(created_at)>=?",(week_start.isoformat(),)):
+        try:
+            day=date.fromisoformat(row["created_at"][:10]); monday=day-timedelta(days=day.weekday())
+            if monday.isoformat() in weekly: weekly[monday.isoformat()]+=float(row["quantity_kg"])
+        except (TypeError,ValueError):
+            continue
+    return {"period":period,"start_date":start.isoformat() if start else None,"end_date":today.isoformat(),
+            "harvested_kg":total_kg,"yield_kg_ha":yield_per_ha,"orchards_measured":len(orchard_areas),
+            "average_delay_hours":average_delay,"completed_tours":len(tours_done),
+            "bin_fill_percent":fill_percent,"bins_measured":len(fills),
+            "weekly":[{"week_start":day,"harvested_kg":round(kg,1)} for day,kg in weekly.items()],
+            "has_data":bool(entries or tours_done)}
 
 def handle(method,path,query,body,headers,user,token):
     p=[x for x in path.strip("/").split("/") if x]
@@ -224,12 +307,14 @@ def handle(method,path,query,body,headers,user,token):
             if body.get("action")=="cancel":
                 db.execute("UPDATE harvest_requests SET status='cancelled' WHERE id=?",(hid,)); db.execute("DELETE FROM tour_harvests WHERE harvest_id=?",(hid,))
                 notify_role(db,"collection_manager","Collecte annulée",f"Demande {hid} annulée.","/harvests")
+                audit(db,user,"cancel","harvest",hid,"Demande annulée par l’agriculteur.")
                 return {"id":hid,"status":"cancelled"}
             if h["status"] not in ("pending_review","approved","scheduled"): raise APIError(409,"Collecte non modifiable.")
             day=dte(body.get("desired_date",h["desired_date"]),"desired_date",True)
             kg=num({"kg":body.get("estimated_kg",h["estimated_kg"])},"kg",1,1e8)
             db.execute("UPDATE harvest_requests SET desired_date=?,estimated_kg=?,status='pending_review',updated_at=CURRENT_TIMESTAMP WHERE id=?",(day,kg,hid))
             notify_role(db,"collection_manager","Collecte modifiée",f"Demande {hid} modifiée.","/harvests")
+            audit(db,user,"update","harvest",hid,json.dumps({"desired_date":day,"estimated_kg":kg},ensure_ascii=False))
             return {"id":hid,"status":"pending_review"}
     if path=="/api/alerts" and method=="GET": need(user); return alerts(user)
     if path=="/api/alerts" and method=="POST":
@@ -297,8 +382,12 @@ def handle(method,path,query,body,headers,user,token):
         with database.connect() as db:
             t=db.execute("SELECT * FROM tours WHERE id=?",(tid,)).fetchone()
             if not t or user["role"]=="team_lead" and t["lead_user_id"]!=user["id"]: raise APIError(404,"Tournée introuvable.")
-            if status=="completed" and t["status"]!="in_progress": raise APIError(409,"Démarrez d'abord la tournée.")
-            db.execute("UPDATE tours SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,tid))
+            expected="planned" if status=="in_progress" else "in_progress"
+            if t["status"]!=expected: raise APIError(409,"Transition impossible : vérifiez l’état actuel de la tournée.")
+            if status=="in_progress":
+                db.execute("UPDATE tours SET status=?,started_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,tid))
+            else:
+                db.execute("UPDATE tours SET status=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,tid))
             hs=db.execute("SELECT h.id,h.owner_id FROM harvest_requests h JOIN tour_harvests x ON x.harvest_id=h.id WHERE x.tour_id=?",(tid,)).fetchall()
             state="in_progress" if status=="in_progress" else "completed"
             db.execute("UPDATE harvest_requests SET status=? WHERE id IN (SELECT harvest_id FROM tour_harvests WHERE tour_id=?)",(state,tid))
@@ -329,11 +418,19 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"logistics_manager","admin"); kind=body.get("kind")
         if kind not in ("worker","tractor","bin","equipment"): raise APIError(400,"Type de ressource invalide.")
         code=txt(body,"code",limit=60); name=txt(body,"name",limit=120)
-        cap=num(body,"capacity_kg",0,1e8,0); qty=int(body.get("quantity",1))
+        cap=num(body,"capacity_kg",0,1e8,0); qty_value=num(body,"quantity",1,1e6,1); qty=int(qty_value)
+        if qty!=qty_value: raise APIError(400,"La quantité doit être un nombre entier.")
         if kind=="bin" and cap<=0: raise APIError(400,"Capacité de benne positive requise.")
+        if qty<1: raise APIError(400,"La quantité doit être positive.")
+        state=body.get("state","available")
+        if state not in ("available","unavailable","maintenance"): raise APIError(400,"État invalide.")
+        start=dte(body["availability_start"],"availability_start") if body.get("availability_start") else None
+        end=dte(body["availability_end"],"availability_end") if body.get("availability_end") else None
+        if start and end and end<start: raise APIError(400,"Période de disponibilité invalide.")
         with database.connect() as db:
-            try: c=db.execute("INSERT INTO resources(kind,code,name,specialty,plate,capacity_kg,quantity,notes) VALUES(?,?,?,?,?,?,?,?)",
-                              (kind,code,name,body.get("specialty","")[:100],body.get("plate","")[:40],cap,qty,body.get("notes","")[:500]))
+            try: c=db.execute("""INSERT INTO resources(kind,code,name,specialty,plate,capacity_kg,quantity,state,availability_start,availability_end,notes)
+                                 VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                              (kind,code,name,body.get("specialty","")[:100],body.get("plate","")[:40],cap,qty,state,start,end,body.get("notes","")[:500]))
             except Exception: raise APIError(409,"Code de ressource déjà utilisé.")
             audit(db,user,"create","resource",c.lastrowid,kind)
             return {"id":c.lastrowid}
@@ -344,10 +441,32 @@ def handle(method,path,query,body,headers,user,token):
             if not r: raise APIError(404,"Ressource introuvable.")
             state=body.get("state",r["state"])
             if state not in ("available","unavailable","maintenance"): raise APIError(400,"État invalide.")
-            db.execute("UPDATE resources SET name=?,state=?,quantity=?,capacity_kg=?,active=? WHERE id=?",
-                       (txt(body,"name",False,120) or r["name"],state,int(body.get("quantity",r["quantity"])),
-                        float(body.get("capacity_kg",r["capacity_kg"])),int(bool(body.get("active",r["active"]))),rid))
+            kind=r["kind"]; qty_value=num(body,"quantity",1,1e6,r["quantity"]); qty=int(qty_value); cap=num(body,"capacity_kg",0,1e8,r["capacity_kg"])
+            if qty!=qty_value: raise APIError(400,"La quantité doit être un nombre entier.")
+            if qty<1: raise APIError(400,"La quantité doit être positive.")
+            if kind=="bin" and cap<=0: raise APIError(400,"Capacité de benne positive requise.")
+            start=(dte(body["availability_start"],"availability_start") if body["availability_start"] else None) if "availability_start" in body else r["availability_start"]
+            end=(dte(body["availability_end"],"availability_end") if body["availability_end"] else None) if "availability_end" in body else r["availability_end"]
+            if start and end and end<start: raise APIError(400,"Période de disponibilité invalide.")
+            db.execute("""UPDATE resources SET name=?,specialty=?,plate=?,state=?,quantity=?,capacity_kg=?,
+                          availability_start=?,availability_end=?,notes=? WHERE id=?""",
+                       (txt(body,"name",False,120) or r["name"],body.get("specialty",r["specialty"])[:100],
+                        body.get("plate",r["plate"])[:40],state,qty,cap,start,end,body.get("notes",r["notes"])[:500],rid))
+            audit(db,user,"update","resource",rid,json.dumps({"state":state,"quantity":qty,"capacity_kg":cap}))
             return {"id":rid,"state":state}
+    if len(p)==3 and p[1]=="resources" and method=="DELETE":
+        need(user,"logistics_manager","admin"); rid=int(p[2])
+        with database.connect() as db:
+            r=db.execute("SELECT * FROM resources WHERE id=?",(rid,)).fetchone()
+            if not r: raise APIError(404,"Ressource introuvable.")
+            linked=db.execute("""SELECT 1 FROM assignments WHERE resource_id=?
+                               UNION ALL SELECT 1 FROM deliveries WHERE bin_id=?
+                               UNION ALL SELECT 1 FROM harvest_entries WHERE bin_id=? LIMIT 1""",(rid,rid,rid)).fetchone()
+            if linked: raise APIError(409,"Cette ressource est liée à une tournée ou à une réception et ne peut pas être supprimée.")
+            audit(db,user,"delete","resource",rid,r["code"])
+            db.execute("DELETE FROM resource_blocks WHERE resource_id=?",(rid,))
+            db.execute("DELETE FROM resources WHERE id=?",(rid,))
+            return {"id":rid,"deleted":True}
     if path=="/api/calendar" and method=="GET":
         need(user,"logistics_manager","collection_manager","admin")
         with database.connect() as db:
@@ -399,6 +518,10 @@ def handle(method,path,query,body,headers,user,token):
             c=db.execute("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",(nid,user["id"]))
             if not c.rowcount: raise APIError(404,"Notification introuvable.")
         return {"id":nid,"read":True}
+    if path=="/api/performance" and method=="GET":
+        need(user,"collection_manager","admin")
+        period=query.get("period",["season"])[0]
+        with database.connect() as db: return performance_metrics(db,period)
     if path=="/api/dashboard" and method=="GET":
         need(user)
         with database.connect() as db:
@@ -422,7 +545,27 @@ def handle(method,path,query,body,headers,user,token):
         with database.connect() as db:
             try: c=db.execute("INSERT INTO users(name,email,password_hash,salt,role) VALUES(?,?,?,?,?)",(name,email,digest,salt,role))
             except Exception: raise APIError(409,"E-mail déjà utilisé.")
+            audit(db,user,"create","user",c.lastrowid,role)
             return {"id":c.lastrowid,"name":name,"email":email,"role":role}
+    if len(p)==3 and p[1]=="users" and method=="PATCH":
+        need(user,"admin"); uid=int(p[2])
+        with database.connect() as db:
+            target=db.execute("SELECT id,name,email,role,active FROM users WHERE id=?",(uid,)).fetchone()
+            if not target: raise APIError(404,"Compte introuvable.")
+            role=body.get("role",target["role"])
+            if role not in security.ROLES: raise APIError(400,"Profil invalide.")
+            active_value=body.get("active",bool(target["active"]))
+            if isinstance(active_value,str): active=active_value.strip().lower() in ("true","1","yes","on")
+            else: active=bool(active_value)
+            if uid==user["id"] and (role!=target["role"] or active!=bool(target["active"])):
+                raise APIError(409,"Pour modifier votre propre accès, un autre administrateur doit intervenir.")
+            if target["role"]=="admin" and target["active"] and (role!="admin" or not active):
+                remaining=db.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1 AND id<>?",(uid,)).fetchone()[0]
+                if not remaining: raise APIError(409,"Conservez au moins un compte administrateur actif.")
+            db.execute("UPDATE users SET role=?,active=? WHERE id=?",(role,int(active),uid))
+            db.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+            audit(db,user,"update","user",uid,json.dumps({"role":role,"active":active}))
+            return {"id":uid,"role":role,"active":active}
     if path=="/api/registration-requests" and method=="GET":
         need(user,"admin")
         with database.connect() as db: return rows(db.execute("SELECT * FROM registration_requests ORDER BY created_at DESC").fetchall())
@@ -471,20 +614,61 @@ def handle(method,path,query,body,headers,user,token):
         count=0
         with database.connect() as db:
             if kind=="references":
+                for v in root.findall("./varieties/variety"):
+                    db.execute("INSERT INTO olive_varieties(name,optimal_maturity) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET optimal_maturity=excluded.optimal_maturity",
+                               (txt({"name":v.get("name")},"name",limit=100),float(v.get("optimalMaturity"))))
+                    count+=1
                 for n in root.findall("./orchards/orchard"):
                     owner=db.execute("SELECT id FROM users WHERE lower(email)=?",((n.get("ownerEmail") or "").lower(),)).fetchone()
                     if not owner: raise APIError(400,"E-mail propriétaire XML inconnu.")
-                    db.execute("INSERT INTO orchards(owner_id,name,latitude,longitude,area_ha,variety,tree_count) VALUES(?,?,?,?,?,?,?)",
-                        (owner["id"],n.get("name"),float(n.get("latitude")),float(n.get("longitude")),float(n.get("areaHa")),n.get("variety"),int(n.get("treeCount","0"))))
+                    values=(float(n.get("latitude")),float(n.get("longitude")),float(n.get("areaHa")),n.get("variety"),int(n.get("treeCount","0")),int(n.get("publiclyVisible","false").lower()=="true"),n.get("status","available"))
+                    existing=db.execute("SELECT id FROM orchards WHERE owner_id=? AND lower(name)=lower(?)",(owner["id"],n.get("name"))).fetchone()
+                    if existing:
+                        oid=existing["id"]
+                        db.execute("UPDATE orchards SET latitude=?,longitude=?,area_ha=?,variety=?,tree_count=?,publicly_visible=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",values+(oid,))
+                    else:
+                        cur=db.execute("INSERT INTO orchards(owner_id,name,latitude,longitude,area_ha,variety,tree_count,publicly_visible,status) VALUES(?,?,?,?,?,?,?,?,?)",
+                            (owner["id"],n.get("name"))+values)
+                        oid=cur.lastrowid
+                    plots=n.findall("./plots/plot")
+                    if not plots:
+                        plots=[None]
+                    plot_area=0
+                    for index,plot in enumerate(plots,1):
+                        code=(plot.get("number") if plot is not None else "P1") or f"P{index}"
+                        area=float(plot.get("areaHa")) if plot is not None else values[2]
+                        variety=plot.get("variety") if plot is not None else values[3]
+                        trees=int(plot.get("treeCount","0")) if plot is not None else values[4]
+                        plot_area+=area
+                        db.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count) VALUES(?,?,?,?,?) ON CONFLICT(orchard_id,code) DO UPDATE SET area_ha=excluded.area_ha,variety=excluded.variety,tree_count=excluded.tree_count",
+                                   (oid,code,area,variety,trees))
+                    if plot_area>values[2]+0.0001: raise APIError(400,"La surface des parcelles dépasse celle du verger.")
+                    # Return the number of top-level orchard reference records; plots are nested details.
                     count+=1
                 for n in root.findall("./resources/resource"):
-                    db.execute("INSERT INTO resources(kind,code,name,capacity_kg,quantity) VALUES(?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name,capacity_kg=excluded.capacity_kg,quantity=excluded.quantity",
-                               (n.get("kind"),n.get("code"),n.get("name"),float(n.get("capacityKg","0")),int(n.get("quantity","1"))))
+                    db.execute("""INSERT INTO resources(kind,code,name,specialty,plate,capacity_kg,quantity,state,active,availability_start,availability_end,notes)
+                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET kind=excluded.kind,name=excluded.name,
+                                  specialty=excluded.specialty,plate=excluded.plate,capacity_kg=excluded.capacity_kg,quantity=excluded.quantity,
+                                  state=excluded.state,active=excluded.active,availability_start=excluded.availability_start,
+                                  availability_end=excluded.availability_end,notes=excluded.notes""",
+                               (n.get("kind"),n.get("code"),n.get("name"),n.get("specialty","")[:100],n.get("plate","")[:40],float(n.get("capacityKg","0")),int(n.get("quantity","1")),n.get("state","available"),int(n.get("active","true").lower() in ("true","1")),n.get("availabilityStart"),n.get("availabilityEnd"),n.get("notes","")[:500]))
                     count+=1
+                for n in root.findall("./mills/mill"):
+                    if n.get("periodEnd")<n.get("periodStart"): raise APIError(400,"Période de capacité du pressoir invalide.")
+                    inserted=db.execute("""INSERT INTO mill_capacities(mill_name,capacity_kg,period_start,period_end,source)
+                                            SELECT ?,?,?,?,'xml' WHERE NOT EXISTS (
+                                              SELECT 1 FROM mill_capacities WHERE mill_name=? AND capacity_kg=?
+                                              AND period_start=? AND period_end=?)""",
+                                        (n.get("name"),float(n.get("capacityKg")),n.get("periodStart"),n.get("periodEnd"),
+                                         n.get("name"),float(n.get("capacityKg")),n.get("periodStart"),n.get("periodEnd")))
+                    count+=inserted.rowcount
             elif kind in ("weather","maturity"):
                 for n in root.findall("./measurement"):
-                    o=db.execute("SELECT id FROM orchards WHERE name=?",(n.get("orchard"),)).fetchone()
-                    if not o: continue
+                    if n.get("orchardRef"):
+                        o=db.execute("SELECT id FROM orchards WHERE id=?",(int(n.get("orchardRef")),)).fetchone()
+                    else:
+                        o=db.execute("SELECT id FROM orchards WHERE lower(name)=lower(?)",(n.get("orchard"),)).fetchone()
+                    if not o: raise APIError(400,"Verger XML inconnu; utilisez orchardRef ou son nom exact.")
                     if kind=="maturity":
                         score=float(n.get("score")); db.execute("INSERT INTO maturity_measurements(orchard_id,score,observed_at,source) VALUES(?,?,?,'xml')",(o["id"],score,n.get("observedAt")))
                         db.execute("UPDATE orchards SET maturity_score=? WHERE id=?",(score,o["id"]))
@@ -493,12 +677,44 @@ def handle(method,path,query,body,headers,user,token):
                     count+=1
             elif kind=="capacity":
                 for n in root.findall("./capacity"):
+                    if n.get("periodEnd")<n.get("periodStart"): raise APIError(400,"Période de capacité invalide.")
                     db.execute("INSERT INTO mill_capacities(mill_name,capacity_kg,period_start,period_end,source) VALUES(?,?,?,?, 'xml')",
                         (n.get("mill"),float(n.get("capacityKg")),n.get("periodStart"),n.get("periodEnd"))); count+=1
             else: raise APIError(400,"Import non disponible pour ce XML.")
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('import',?,?, 'success',?,?)",
                        (kind,body.get("filename",""),f"{count} lignes importées.",user["id"]))
             return {"imported":count,"kind":kind}
+    if path=="/api/xml/export/resources" and method=="POST":
+        need(user,"logistics_manager","admin")
+        with database.connect() as db:
+            root=xml_service.etree.Element("referenceData", {
+                "generatedAt": datetime.now(timezone.utc).isoformat()
+            })
+            resources_el=xml_service.etree.SubElement(root,"resources")
+            resources=db.execute("SELECT * FROM resources ORDER BY kind,code").fetchall()
+            for r in resources:
+                attrs={"kind":r["kind"],"code":r["code"],"name":r["name"],
+                       "capacityKg":str(r["capacity_kg"]),"quantity":str(r["quantity"]),
+                       "state":r["state"],"active":"true" if r["active"] else "false"}
+                for key,column in (("specialty","specialty"),("plate","plate"),
+                                   ("availabilityStart","availability_start"),("availabilityEnd","availability_end"),
+                                   ("notes","notes")):
+                    if r[column]: attrs[key]=str(r[column])
+                xml_service.etree.SubElement(resources_el,"resource",attrs)
+            mills=db.execute("SELECT mill_name,capacity_kg,period_start,period_end FROM mill_capacities ORDER BY mill_name,period_start").fetchall()
+            if mills:
+                mills_el=xml_service.etree.SubElement(root,"mills")
+                for m in mills:
+                    xml_service.etree.SubElement(mills_el,"mill",{
+                        "name":m["mill_name"],"capacityKg":str(m["capacity_kg"]),
+                        "periodStart":m["period_start"],"periodEnd":m["period_end"]})
+            xml=xml_service.serialize_xml(root)
+            try: xml_service.validate_xml("references",xml)
+            except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','references','references-export.xml','success',?,?)",
+                       (f"{len(resources)} ressource(s) et {len(mills)} capacité(s) exportée(s).",user["id"]))
+            audit(db,user,"export","references",None,f"{len(resources)} ressources, {len(mills)} capacités")
+            return {"filename":"references-export.xml","xml":xml}
     if path=="/api/xml/export/report" and method=="POST":
         need(user,"admin","collection_manager")
         with database.connect() as db:
@@ -508,8 +724,15 @@ def handle(method,path,query,body,headers,user,token):
                   "alertCount":db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0],
                   "tourCount":db.execute("SELECT COUNT(*) FROM tours").fetchone()[0],
                   "deliveredKg":db.execute("SELECT COALESCE(SUM(weight_kg),0) FROM deliveries").fetchone()[0]}
+            metrics=performance_metrics(db,body.get("period","season"))
+            vals.update({"yieldKgPerHa":metrics["yield_kg_ha"] or 0,
+                         "averageTourDurationHours":metrics["average_delay_hours"] or 0,
+                         "binFillPercent":metrics["bin_fill_percent"] or 0})
             root=xml_service.etree.Element("campaignReport")
             for k,v in vals.items(): xml_service.etree.SubElement(root,k).text=str(v)
+            if metrics["start_date"]: root.set("periodStart",metrics["start_date"])
+            root.set("periodEnd",metrics["end_date"])
+            root.set("period",metrics["period"])
             xml=xml_service.serialize_xml(root); xml_service.validate_xml("report",xml)
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','report','campaign-report.xml','success','Rapport XML valide.',?)",(user["id"],))
             return {"filename":"campaign-report.xml","xml":xml}

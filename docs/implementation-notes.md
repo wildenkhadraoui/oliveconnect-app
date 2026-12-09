@@ -4,9 +4,9 @@ The supplied Downloads contained the DOCX, project brief PDF, reference archive,
 
 The 41-case list contains 40 individual use-case PDFs plus “Affecter les ressources à une tournée,” which is shown in the UML, analysis, and iteration plan but has no separate use-case PDF.
 
-The app uses Leaflet with OpenStreetMap tiles for shared orchard locations. The map shows orchard status and maturity; it does not yet provide browser geolocation or a live weather layer. Weather, maturity, reference, and mill capacity data can be synchronized through the XSD-validated XML import routes. Those feeds are not connected to live external providers. Notifications are stored in the app; no SMS or email provider is configured.
+The app uses Leaflet with OpenStreetMap tiles for shared orchard locations. The map has status, variety, and maturity filters, selected-orchard details, and a weather layer populated from validated XML measurements. Weather, maturity, reference, and mill capacity data are imported through XSD-validated XML; these feeds are not connected to live external providers. Notifications are stored in the app; no SMS or email provider is configured.
 
-Resource records can be created and their availability updated; resource deletion and full staff/resource editing screens are not included. Dashboard cards show counts, not weighted performance analytics. These boundaries are listed in the traceability table so the prototype does not claim integrations or screens it does not have.
+Resource records support create, edit, availability windows, and protected deletion. Administrators can update account roles and disable access while preserving an active administrator. The collection manager dashboard includes seasonal and selected-period performance metrics. See the use-case traceability table for the remaining provider and workflow boundaries.
 
 The Gemini Developer API call is made by the backend using GEMINI_API_KEY from the local .env. The browser bundle contains no key. Gemini errors distinguish quota exhaustion from configuration and temporary service failures. The assistant sends the user message plus role-level context and limited aggregate farmer counts; avoid entering personal or confidential data.
 

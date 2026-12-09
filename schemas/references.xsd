@@ -1,18 +1,61 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:simpleType name="positiveDecimal"><xs:restriction base="xs:decimal"><xs:minExclusive value="0"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="nonNegativeDecimal"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="maturityRatio"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/><xs:maxInclusive value="1"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="resourceState"><xs:restriction base="xs:string"><xs:enumeration value="available"/><xs:enumeration value="unavailable"/><xs:enumeration value="maintenance"/></xs:restriction></xs:simpleType>
   <xs:element name="referenceData"><xs:complexType><xs:sequence>
+    <xs:element name="varieties" minOccurs="0"><xs:complexType><xs:sequence>
+      <xs:element name="variety" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attribute name="optimalMaturity" type="maturityRatio" use="required"/>
+      </xs:complexType></xs:element>
+    </xs:sequence></xs:complexType></xs:element>
     <xs:element name="orchards" minOccurs="0"><xs:complexType><xs:sequence>
-      <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-        <xs:attribute name="id" type="xs:string"/><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="ownerEmail" type="xs:string" use="required"/>
-        <xs:attribute name="latitude" type="xs:decimal" use="required"/><xs:attribute name="longitude" type="xs:decimal" use="required"/>
-        <xs:attribute name="areaHa" type="positiveDecimal" use="required"/><xs:attribute name="variety" type="xs:string" use="required"/><xs:attribute name="treeCount" type="xs:nonNegativeInteger"/>
+      <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+        <xs:element name="plots" minOccurs="0"><xs:complexType><xs:sequence>
+          <xs:element name="plot" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+            <xs:attribute name="number" type="xs:string" use="required"/>
+            <xs:attribute name="areaHa" type="positiveDecimal" use="required"/>
+            <xs:attribute name="variety" type="xs:string" use="required"/>
+            <xs:attribute name="treeCount" type="xs:nonNegativeInteger"/>
+          </xs:complexType></xs:element>
+        </xs:sequence></xs:complexType></xs:element>
+      </xs:sequence>
+        <xs:attribute name="id" type="xs:string"/>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attribute name="ownerEmail" type="xs:string" use="required"/>
+        <xs:attribute name="latitude" type="xs:decimal" use="required"/>
+        <xs:attribute name="longitude" type="xs:decimal" use="required"/>
+        <xs:attribute name="areaHa" type="positiveDecimal" use="required"/>
+        <xs:attribute name="variety" type="xs:string" use="required"/>
+        <xs:attribute name="treeCount" type="xs:nonNegativeInteger"/>
+        <xs:attribute name="status" type="xs:string"/>
+        <xs:attribute name="publiclyVisible" type="xs:boolean"/>
       </xs:complexType></xs:element>
     </xs:sequence></xs:complexType></xs:element>
     <xs:element name="resources" minOccurs="0"><xs:complexType><xs:sequence>
       <xs:element name="resource" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
         <xs:attribute name="kind" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="worker"/><xs:enumeration value="tractor"/><xs:enumeration value="bin"/><xs:enumeration value="equipment"/></xs:restriction></xs:simpleType></xs:attribute>
-        <xs:attribute name="code" type="xs:string" use="required"/><xs:attribute name="name" type="xs:string" use="required"/><xs:attribute name="capacityKg" type="xs:nonNegativeInteger"/><xs:attribute name="quantity" type="xs:positiveInteger"/><xs:attribute name="specialty" type="xs:string"/><xs:attribute name="plate" type="xs:string"/>
+        <xs:attribute name="code" type="xs:string" use="required"/>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attribute name="capacityKg" type="nonNegativeDecimal"/>
+        <xs:attribute name="quantity" type="xs:positiveInteger"/>
+        <xs:attribute name="specialty" type="xs:string"/>
+        <xs:attribute name="plate" type="xs:string"/>
+        <xs:attribute name="state" type="resourceState"/>
+        <xs:attribute name="active" type="xs:boolean"/>
+        <xs:attribute name="availabilityStart" type="xs:date"/>
+        <xs:attribute name="availabilityEnd" type="xs:date"/>
+        <xs:attribute name="notes" type="xs:string"/>
+      </xs:complexType></xs:element>
+    </xs:sequence></xs:complexType></xs:element>
+    <xs:element name="mills" minOccurs="0"><xs:complexType><xs:sequence>
+      <xs:element name="mill" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attribute name="capacityKg" type="nonNegativeDecimal" use="required"/>
+        <xs:attribute name="periodStart" type="xs:date" use="required"/>
+        <xs:attribute name="periodEnd" type="xs:date" use="required"/>
       </xs:complexType></xs:element>
     </xs:sequence></xs:complexType></xs:element>
   </xs:sequence><xs:attribute name="generatedAt" type="xs:dateTime"/></xs:complexType></xs:element>

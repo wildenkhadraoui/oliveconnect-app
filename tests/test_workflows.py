@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from backend import api, config, database, security
+from backend import api, config, database, security, xml_service
 
 
 class WorkflowTests(unittest.TestCase):
@@ -193,6 +193,67 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report["filename"], "campaign-report.xml")
         self.assertIn("<campaignReport", report["xml"])
 
+    def test_resource_xml_export_and_import_round_trip(self):
+        resource = self.call("POST", "/api/resources", {
+            "kind": "bin", "code": "BIN-XSD-01", "name": "Benne test",
+            "capacity_kg": 1250.5, "quantity": 1, "state": "available",
+            "availability_start": (date.today() + timedelta(days=1)).isoformat(),
+            "notes": "Export XSD",
+        }, self.users["logistics_manager"])
+        self.assertGreater(resource["id"], 0)
+        self.call("POST", "/api/capacities", {
+            "mill_name": "Pressoir XML", "capacity_kg": 15500.5,
+            "period_start": date.today().isoformat(),
+            "period_end": (date.today() + timedelta(days=30)).isoformat(),
+        }, self.users["mill_manager"])
+        exported = self.call("POST", "/api/xml/export/resources", {}, self.users["logistics_manager"])
+        self.assertEqual(exported["filename"], "references-export.xml")
+        root = xml_service.validate_xml("references", exported["xml"])
+        self.assertEqual(root.find("./resources/resource").get("code"), "BIN-XSD-01")
+        self.assertEqual(root.find("./mills/mill").get("name"), "Pressoir XML")
+        imported = self.call("POST", "/api/xml/import", {
+            "kind": "references", "xml": exported["xml"], "filename": exported["filename"]
+        }, self.users["admin"])
+        self.assertEqual(imported["imported"], 1)  # existing resource is upserted; the mill row is idempotent
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM resources WHERE code='BIN-XSD-01'").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mill_capacities WHERE mill_name='Pressoir XML'").fetchone()[0], 1)
+
+    def test_admin_can_change_account_role_and_disable_access(self):
+        target = self.users["team_lead"]
+        with database.connect() as db:
+            db.execute("INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
+                       ("test-session-hash", target["id"], "test-csrf", "2099-01-01T00:00:00+00:00"))
+        changed = self.call("PATCH", f"/api/users/{target['id']}", {
+            "role": "logistics_manager", "active": False
+        }, self.users["admin"])
+        self.assertEqual(changed, {"id": target["id"], "role": "logistics_manager", "active": False})
+        with database.connect() as db:
+            row = db.execute("SELECT role,active FROM users WHERE id=?", (target["id"],)).fetchone()
+            self.assertEqual((row["role"], row["active"]), ("logistics_manager", 0))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions WHERE user_id=?", (target["id"],)).fetchone()[0], 0)
+        with self.assertRaises(api.APIError) as self_change:
+            self.call("PATCH", f"/api/users/{self.users['admin']['id']}", {"active": False}, self.users["admin"])
+        self.assertEqual(self_change.exception.status, 409)
+
+    def test_public_map_shows_maturity_and_harvest_without_farmer_identity(self):
+        orchard = self.add_orchard("farmer", "Public Grove")
+        with database.connect() as db:
+            db.execute("UPDATE orchards SET publicly_visible=1 WHERE id=?", (orchard["id"],))
+            db.execute("INSERT INTO olive_varieties(name,optimal_maturity) VALUES('Chemlali',0.84)")
+            db.execute("INSERT INTO maturity_measurements(orchard_id,score,observed_at,source) VALUES(?,?,?,'test')",
+                       (orchard["id"], 0.88, "2026-12-08T08:00:00+00:00"))
+        self.call("POST", "/api/harvests", {
+            "orchard_id": orchard["id"], "harvest_type": "planned",
+            "desired_date": (date.today() + timedelta(days=2)).isoformat(), "estimated_kg": 700,
+        }, self.users["farmer"])
+        visible = self.call("GET", "/api/map")
+        place = next(x for x in visible if x["id"] == orchard["id"])
+        self.assertEqual(place["maturity_score"], 0.88)
+        self.assertEqual(place["maturity_optimal"], 0.84)
+        self.assertEqual(place["harvest_status"], "pending_review")
+        self.assertNotIn("owner_name", place)
+
     def test_gemini_server_request_and_quota_handling(self):
         config.GEMINI_API_KEY = "test-key-not-a-real-secret"
 
@@ -207,7 +268,7 @@ class WorkflowTests(unittest.TestCase):
                 }}]}).encode()
 
         seen = {}
-        def fake_urlopen(request, timeout):
+        def fake_urlopen(request, timeout, context=None):
             seen["url"] = request.full_url
             seen["key"] = request.get_header("X-goog-api-key")
             seen["payload"] = json.loads(request.data.decode())
@@ -222,7 +283,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(seen["key"], "test-key-not-a-real-secret")
         self.assertNotIn("test-key-not-a-real-secret", json.dumps(seen["payload"]))
 
-        def quota_urlopen(request, timeout):
+        def quota_urlopen(request, timeout, context=None):
             raise urllib.error.HTTPError(
                 request.full_url, 429, "Quota", {}, io.BytesIO(
                     b'{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}'

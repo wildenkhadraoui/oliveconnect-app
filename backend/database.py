@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS plots (
  code TEXT NOT NULL, area_ha REAL NOT NULL CHECK(area_ha > 0), variety TEXT NOT NULL,
  tree_count INTEGER NOT NULL DEFAULT 0 CHECK(tree_count >= 0), UNIQUE(orchard_id,code)
 );
+CREATE TABLE IF NOT EXISTS olive_varieties (
+ name TEXT PRIMARY KEY, optimal_maturity REAL NOT NULL CHECK(optimal_maturity BETWEEN 0 AND 1),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS harvest_requests (
  id INTEGER PRIMARY KEY, orchard_id INTEGER NOT NULL REFERENCES orchards(id), owner_id INTEGER NOT NULL REFERENCES users(id),
  harvest_type TEXT NOT NULL CHECK(harvest_type IN ('planned','urgent')),
@@ -55,7 +59,8 @@ CREATE TABLE IF NOT EXISTS alert_history (
 CREATE TABLE IF NOT EXISTS tours (
  id INTEGER PRIMARY KEY, scheduled_date TEXT NOT NULL, lead_user_id INTEGER REFERENCES users(id),
  manager_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'planned',
- notes TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ notes TEXT DEFAULT '', started_at TEXT, completed_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS tour_harvests (
  tour_id INTEGER NOT NULL REFERENCES tours(id) ON DELETE CASCADE,
@@ -66,6 +71,7 @@ CREATE TABLE IF NOT EXISTS resources (
  code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, specialty TEXT DEFAULT '', plate TEXT DEFAULT '',
  capacity_kg REAL DEFAULT 0 CHECK(capacity_kg >= 0), quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 0),
  state TEXT NOT NULL DEFAULT 'available', active INTEGER NOT NULL DEFAULT 1, notes TEXT DEFAULT '',
+ availability_start TEXT, availability_end TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS assignments (
@@ -156,6 +162,15 @@ def connect():
 def initialize():
     with connect() as db:
         db.executescript(SCHEMA)
+        migrations = {
+            "tours": {"started_at": "TEXT", "completed_at": "TEXT"},
+            "resources": {"availability_start": "TEXT", "availability_end": "TEXT"},
+        }
+        for table, columns in migrations.items():
+            present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+            for name, declaration in columns.items():
+                if name not in present:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
         defaults = {
             "maturity_threshold": "0.72",
             "max_login_attempts": "5",

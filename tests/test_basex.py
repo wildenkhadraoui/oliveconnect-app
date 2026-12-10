@@ -14,6 +14,7 @@ from backend.basex_db import BaseX13Session, BaseXDB
 from backend.xml_repository import XMLRepository
 from backend.basex_identity import BaseXIdentityStore
 from backend import security
+from backend import api
 from backend import database as sqlite_source
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from migrate_sqlite_to_basex import migrate
@@ -127,6 +128,91 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertIsNone(security.resolve_session(token))
             with BaseXDB(db_name=self.db_name) as db:
                 self.assertEqual(len(db.find("audit")), 1)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_login_route_authenticates_and_locks_users_from_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        token = ""
+        try:
+            digest, salt = security.password_record("StrongPassword123")
+            BaseXIdentityStore().create_user(name="Login Test", email="login@example.test",
+                                             password_hash=digest, salt=salt, role="farmer")
+            with self.assertRaises(api.APIError) as failure:
+                api.handle("POST", "/api/auth/login", {},
+                           {"email": "login@example.test", "password": "wrong"}, {}, None, "")
+            self.assertEqual(failure.exception.status, 401)
+            self.assertEqual(BaseXIdentityStore().user_by_email("login@example.test")["failed_attempts"], 1)
+
+            result = api.handle("POST", "/api/auth/login", {},
+                                {"email": "login@example.test", "password": "StrongPassword123"}, {}, None, "")
+            token = result["token"]
+            self.assertEqual(result["user"]["role"], "farmer")
+            self.assertEqual(BaseXIdentityStore().user_by_email("login@example.test")["failed_attempts"], 0)
+            self.assertEqual(security.resolve_session(token)["email"], "login@example.test")
+        finally:
+            if token:
+                security.revoke_session(token)
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_user_admin_routes_create_change_role_and_revoke_basex_sessions(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            admin = store.create_user(name="Admin", email="admin@example.test", password_hash="h",
+                                      salt="s", role="admin")
+            target = store.create_user(name="Farmer", email="farmer@example.test", password_hash="h",
+                                       salt="s", role="farmer")
+            admin_actor = {"id": admin["id"], "role": "admin"}
+            visible = api.handle("GET", "/api/users", {}, {}, {}, admin_actor, "")
+            self.assertEqual({item["email"] for item in visible},
+                             {"admin@example.test", "farmer@example.test"})
+
+            created = api.handle("POST", "/api/users", {}, {
+                "name": "Collecte", "email": "collect@example.test", "role": "collection_manager",
+                "password": "StrongPassword123",
+            }, {}, admin_actor, "")
+            self.assertEqual(created["role"], "collection_manager")
+
+            token, _csrf, _expiry = security.issue_session(target["id"])
+            changed = api.handle("PATCH", f"/api/users/{target['id']}", {},
+                                 {"role": "team_lead", "active": False}, {}, admin_actor, "")
+            self.assertEqual(changed, {"id": target["id"], "role": "team_lead", "active": False})
+            self.assertIsNone(security.resolve_session(token))
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_registration_request_stays_pending_until_basex_admin_approval(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin = BaseXIdentityStore().create_user(name="Admin", email="admin@example.test",
+                password_hash="h", salt="s", role="admin")
+            applicant = {"name": "Olive Farmer", "email": "olive@example.test",
+                         "phone": "+21620000000", "orchard_summary": "Deux parcelles",
+                         "role": "farmer"}
+            request = api.handle("POST", "/api/registration-requests", {}, applicant, {}, None, "")
+            self.assertFalse(request["active"])
+            self.assertIsNone(BaseXIdentityStore().user_by_email(applicant["email"]))
+            with self.assertRaises(api.APIError) as duplicate:
+                api.handle("POST", "/api/registration-requests", {}, applicant, {}, None, "")
+            self.assertEqual(duplicate.exception.status, 409)
+
+            actor = {"id": admin["id"], "role": "admin"}
+            queue = api.handle("GET", "/api/registration-requests", {}, {}, {}, actor, "")
+            self.assertEqual(queue[0]["status"], "pending")
+            approved = api.handle("PATCH", "/api/registration-requests/review", {}, {
+                "id": request["id"], "decision": "approved", "password": "StrongPassword123",
+            }, {}, actor, "")
+            self.assertTrue(approved["active"])
+            self.assertEqual(BaseXIdentityStore().user_by_email(applicant["email"])["role"], "farmer")
+            logged = api.handle("POST", "/api/auth/login", {}, {
+                "email": applicant["email"], "password": "StrongPassword123",
+            }, {}, None, "")
+            self.assertEqual(logged["user"]["role"], "farmer")
+            security.revoke_session(logged["token"])
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

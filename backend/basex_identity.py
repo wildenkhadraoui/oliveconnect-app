@@ -15,6 +15,8 @@ def _attrs(element):
         "passwordHash": "password_hash", "failedAttempts": "failed_attempts",
         "lockedUntil": "locked_until", "createdAt": "created_at",
         "userId": "user_id", "csrfToken": "csrf_token", "expiresAt": "expires_at",
+        "orchardSummary": "orchard_summary", "reviewedBy": "reviewed_by",
+        "reviewedAt": "reviewed_at",
     }
     result = {aliases.get(key, key): value for key, value in element.attrib.items()}
     for key in ("id", "user_id", "failed_attempts"):
@@ -36,7 +38,8 @@ class BaseXIdentityStore:
 
     def users(self):
         with self._db() as db:
-            return [_attrs(node) for node in db.find("users")]
+            return sorted((_attrs(node) for node in db.find("users")),
+                          key=lambda row: row.get("name", "").casefold())
 
     def user_by_id(self, user_id):
         with self._db() as db:
@@ -52,7 +55,7 @@ class BaseXIdentityStore:
         user = ET.Element("user", {
             "name": name, "email": email.strip().lower(), "passwordHash": password_hash,
             "salt": salt, "role": role, "active": "true" if active else "false",
-            "failedAttempts": "0",
+            "failedAttempts": "0", "createdAt": datetime.now().astimezone().isoformat(),
         })
         with self._db() as db:
             identifier = db.put_next_id("users", user)
@@ -99,6 +102,53 @@ class BaseXIdentityStore:
         with self._db() as db:
             if db.get("sessions", token_hash) is not None:
                 db.delete("sessions", token_hash)
+
+    def delete_sessions_for_user(self, user_id):
+        with self._db() as db:
+            for session in db.find("sessions", userId=int(user_id)):
+                db.delete("sessions", session.get("tokenHash"))
+
+    def notify_user(self, user_id, title, body, link=""):
+        node = ET.Element("notification", {
+            "userId": str(int(user_id)), "title": title[:160], "body": body[:800],
+            "link": link, "createdAt": datetime.now().astimezone().isoformat(),
+        })
+        with self._db() as db:
+            return db.put_next_id("notifications", node)
+
+    def registration_requests(self):
+        with self._db() as db:
+            requests = [_attrs(node) for node in db.find("registration_requests")]
+        return sorted(requests, key=lambda item: item.get("created_at", ""), reverse=True)
+
+    def registration_request(self, request_id):
+        with self._db() as db:
+            node = db.get("registration_requests", int(request_id))
+            return _attrs(node) if node is not None else None
+
+    def create_registration_request(self, *, name, email, phone, orchard_summary, role):
+        node = ET.Element("registrationRequest", {
+            "name": name, "email": email.strip().lower(), "phone": phone,
+            "orchardSummary": orchard_summary, "role": role, "status": "pending",
+            "createdAt": datetime.now().astimezone().isoformat(),
+        })
+        with self._db() as db:
+            request_id = db.put_next_id("registration_requests", node)
+            node.set("id", str(request_id))
+            return _attrs(node)
+
+    def save_registration_request(self, request):
+        mapping = {
+            "name": "name", "email": "email", "phone": "phone",
+            "orchard_summary": "orchardSummary", "role": "role", "status": "status",
+            "reviewed_by": "reviewedBy", "created_at": "createdAt",
+            "reviewed_at": "reviewedAt", "note": "note",
+        }
+        attrs = {xml_name: str(request[key]) for key, xml_name in mapping.items()
+                 if request.get(key) is not None}
+        node = ET.Element("registrationRequest", {"id": str(int(request["id"])), **attrs})
+        with self._db() as db:
+            db.put("registration_requests", request["id"], node)
 
     def setting(self, key, default=None):
         with self._db() as db:

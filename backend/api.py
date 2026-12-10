@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from . import config, database, security, xml_service, simulators, models
+from .basex_identity import BaseXIdentityStore
 
 
 def _gemini_ssl_context():
@@ -275,25 +276,48 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/auth/login" and method=="POST":
         email=txt(body,"email",limit=254).lower(); password=txt(body,"password",limit=200)
         failure=None
-        with database.connect() as db:
-            r=db.execute("SELECT * FROM users WHERE lower(email)=?",(email,)).fetchone()
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            r=store.user_by_email(email)
             if not r or not r["active"]:
                 failure=(401,"Identifiants incorrects ou compte inactif.")
-            elif r["locked_until"] and datetime.fromisoformat(r["locked_until"])>datetime.now(timezone.utc):
+            elif r.get("locked_until") and datetime.fromisoformat(r["locked_until"])>datetime.now(timezone.utc):
                 failure=(423,"Compte bloqué temporairement.")
             elif not security.verify_password(password,r["password_hash"],r["salt"]):
-                settings={x["key"]:x["value"] for x in db.execute(
-                    "SELECT key,value FROM settings WHERE key IN ('max_login_attempts','login_lock_minutes')")}
-                try: max_attempts=max(1,int(float(settings.get("max_login_attempts","5"))))
+                try: max_attempts=max(1,int(float(store.setting("max_login_attempts","5"))))
                 except (TypeError,ValueError): max_attempts=5
-                try: lock_minutes=max(1,int(float(settings.get("login_lock_minutes","10"))))
+                try: lock_minutes=max(1,int(float(store.setting("login_lock_minutes","10"))))
                 except (TypeError,ValueError): lock_minutes=10
-                n=r["failed_attempts"]+1
-                lock=(datetime.now(timezone.utc)+timedelta(minutes=lock_minutes)).isoformat() if n>=max_attempts else None
-                db.execute("UPDATE users SET failed_attempts=?,locked_until=? WHERE id=?",(n,lock,r["id"]))
-                failure=(423,"Compte bloqué temporairement.") if lock else (401,"Identifiants incorrects.")
+                n=r.get("failed_attempts",0)+1
+                r["failed_attempts"]=n
+                if n>=max_attempts:
+                    r["locked_until"]=(datetime.now(timezone.utc)+timedelta(minutes=lock_minutes)).isoformat()
+                store.save_user(r)
+                failure=(423,"Compte bloqué temporairement.") if n>=max_attempts else (401,"Identifiants incorrects.")
             else:
-                db.execute("UPDATE users SET failed_attempts=0,locked_until=NULL WHERE id=?",(r["id"],))
+                r["failed_attempts"]=0
+                r["locked_until"]=None
+                store.save_user(r)
+        else:
+            with database.connect() as db:
+                r=db.execute("SELECT * FROM users WHERE lower(email)=?",(email,)).fetchone()
+                if not r or not r["active"]:
+                    failure=(401,"Identifiants incorrects ou compte inactif.")
+                elif r["locked_until"] and datetime.fromisoformat(r["locked_until"])>datetime.now(timezone.utc):
+                    failure=(423,"Compte bloqué temporairement.")
+                elif not security.verify_password(password,r["password_hash"],r["salt"]):
+                    settings={x["key"]:x["value"] for x in db.execute(
+                        "SELECT key,value FROM settings WHERE key IN ('max_login_attempts','login_lock_minutes')")}
+                    try: max_attempts=max(1,int(float(settings.get("max_login_attempts","5"))))
+                    except (TypeError,ValueError): max_attempts=5
+                    try: lock_minutes=max(1,int(float(settings.get("login_lock_minutes","10"))))
+                    except (TypeError,ValueError): lock_minutes=10
+                    n=r["failed_attempts"]+1
+                    lock=(datetime.now(timezone.utc)+timedelta(minutes=lock_minutes)).isoformat() if n>=max_attempts else None
+                    db.execute("UPDATE users SET failed_attempts=?,locked_until=? WHERE id=?",(n,lock,r["id"]))
+                    failure=(423,"Compte bloqué temporairement.") if lock else (401,"Identifiants incorrects.")
+                else:
+                    db.execute("UPDATE users SET failed_attempts=0,locked_until=NULL WHERE id=?",(r["id"],))
         if failure: raise APIError(*failure)
         st,csrf,expiry=security.issue_session(r["id"])
         return {"user":{"id":r["id"],"name":r["name"],"email":r["email"],"role":r["role"]},"csrf":csrf,"token":st,"expires_at":expiry}
@@ -305,6 +329,19 @@ def handle(method,path,query,body,headers,user,token):
         public_roles={"farmer","collection_manager","team_lead","logistics_manager","mill_manager"}
         if not isinstance(role,str) or role not in public_roles: raise APIError(400,"Choisissez un rôle autorisé pour l’inscription.")
         if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$",email): raise APIError(400,"Adresse e-mail invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            if store.user_by_email(email): raise APIError(409,"Adresse déjà utilisée.")
+            if any(item["email"].lower()==email and item["status"]=="pending"
+                   for item in store.registration_requests()):
+                raise APIError(409,"Une demande d’inscription est déjà en attente pour cette adresse.")
+            request=store.create_registration_request(name=name,email=email,
+                phone=txt(body,"phone",False,40),orchard_summary=txt(body,"orchard_summary",True,1000),role=role)
+            for admin in store.users():
+                if admin["active"] and admin["role"]=="admin":
+                    store.notify_user(admin["id"],"Nouvelle demande d’inscription",
+                        f"Demande de {name} · {security.ROLES[role]}.","/accounts")
+            return {"id":request["id"],"status":"pending","role":role,"active":False}
         with database.connect() as db:
             if db.execute("SELECT 1 FROM users WHERE lower(email)=?",(email,)).fetchone(): raise APIError(409,"Adresse déjà utilisée.")
             if db.execute("SELECT 1 FROM registration_requests WHERE lower(email)=? AND status='pending'",(email,)).fetchone():
@@ -745,12 +782,23 @@ def handle(method,path,query,body,headers,user,token):
                     "deliveries":db.execute("SELECT COUNT(*) FROM deliveries WHERE status='in_transit'").fetchone()[0]}
     if path=="/api/users" and method=="GET":
         need(user,"admin")
+        if config.STORAGE_BACKEND == "basex":
+            visible=({key:item[key] for key in ("id","name","email","role","active","created_at")
+                     if key in item} for item in BaseXIdentityStore().users())
+            return list(visible)
         with database.connect() as db: return rows(db.execute("SELECT id,name,email,role,active,created_at FROM users ORDER BY name").fetchall())
     if path=="/api/users" and method=="POST":
         need(user,"admin"); name=txt(body,"name",limit=140); email=txt(body,"email",limit=254).lower()
         role=body.get("role"); pw=txt(body,"password",limit=200)
         if role not in security.ROLES or len(pw)<12: raise APIError(400,"Profil invalide ou mot de passe de 12 caractères minimum.")
         digest,salt=security.password_record(pw)
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            if store.user_by_email(email): raise APIError(409,"E-mail déjà utilisé.")
+            created=store.create_user(name=name,email=email,password_hash=digest,salt=salt,role=role)
+            security.audit(user["id"],"create","user",created["id"],role)
+            store.notify_user(created["id"],"Compte créé","Votre compte OliveConnect est actif. Connectez-vous avec l'adresse et le mot de passe communiqués par l'administrateur.","/login")
+            return {"id":created["id"],"name":name,"email":email,"role":role}
         with database.connect() as db:
             try: c=db.execute("INSERT INTO users(name,email,password_hash,salt,role) VALUES(?,?,?,?,?)",(name,email,digest,salt,role))
             except Exception: raise APIError(409,"E-mail déjà utilisé.")
@@ -759,6 +807,26 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid,"name":name,"email":email,"role":role}
     if len(p)==3 and p[1]=="users" and method=="PATCH":
         need(user,"admin"); uid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            target=store.user_by_id(uid)
+            if not target: raise APIError(404,"Compte introuvable.")
+            role=body.get("role",target["role"])
+            if role not in security.ROLES: raise APIError(400,"Profil invalide.")
+            active_value=body.get("active",target["active"])
+            if isinstance(active_value,str): active=active_value.strip().lower() in ("true","1","yes","on")
+            else: active=bool(active_value)
+            if uid==user["id"] and (role!=target["role"] or active!=bool(target["active"])):
+                raise APIError(409,"Pour modifier votre propre accès, un autre administrateur doit intervenir.")
+            if target["role"]=="admin" and target["active"] and (role!="admin" or not active):
+                remaining=sum(1 for item in store.users()
+                              if item["id"]!=uid and item["role"]=="admin" and item["active"])
+                if not remaining: raise APIError(409,"Conservez au moins un compte administrateur actif.")
+            target["role"],target["active"]=role,active
+            store.save_user(target)
+            store.delete_sessions_for_user(uid)
+            security.audit(user["id"],"update","user",uid,json.dumps({"role":role,"active":active}))
+            return {"id":uid,"role":role,"active":active}
         with database.connect() as db:
             target=db.execute("SELECT id,name,email,role,active FROM users WHERE id=?",(uid,)).fetchone()
             if not target: raise APIError(404,"Compte introuvable.")
@@ -778,10 +846,32 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":uid,"role":role,"active":active}
     if path=="/api/registration-requests" and method=="GET":
         need(user,"admin")
+        if config.STORAGE_BACKEND == "basex":
+            return BaseXIdentityStore().registration_requests()
         with database.connect() as db: return rows(db.execute("SELECT * FROM registration_requests ORDER BY created_at DESC").fetchall())
     if path=="/api/registration-requests/review" and method=="PATCH":
         need(user,"admin"); rid=int(body.get("id",0)); decision=body.get("decision")
         if decision not in ("approved","rejected"): raise APIError(400,"Décision invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            request=store.registration_request(rid)
+            if not request or request.get("status")!="pending": raise APIError(404,"Demande introuvable.")
+            role=request["role"] if request["role"] in security.ROLES and request["role"]!="admin" else "farmer"
+            if decision=="approved":
+                password=txt(body,"password",limit=200)
+                if len(password)<12: raise APIError(400,"Mot de passe de 12 caractères minimum.")
+                if store.user_by_email(request["email"]): raise APIError(409,"Cette adresse dispose déjà d'un compte actif.")
+                digest,salt=security.password_record(password)
+                account=store.create_user(name=request["name"],email=request["email"],
+                    password_hash=digest,salt=salt,role=role)
+                store.notify_user(account["id"],"Inscription validée",
+                    f"Votre compte {security.ROLES[role]} est activé. Vous pouvez maintenant vous connecter.","/login")
+            request.update({"status":decision,"reviewed_by":user["id"],
+                            "reviewed_at":datetime.now(timezone.utc).isoformat(),
+                            "note":str(body.get("note",""))[:800]})
+            store.save_registration_request(request)
+            security.audit(user["id"],"review-registration","registration_request",rid,decision)
+            return {"id":rid,"status":decision,"role":role,"active":decision=="approved"}
         with database.connect() as db:
             r=db.execute("SELECT * FROM registration_requests WHERE id=? AND status='pending'",(rid,)).fetchone()
             if not r: raise APIError(404,"Demande introuvable.")

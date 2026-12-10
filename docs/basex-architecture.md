@@ -39,6 +39,8 @@ BaseX protège les mises à jour d'une même requête comme une transaction. Les
 
 `backend/basex_identity.py` stocke aussi les comptes, sessions, paramètres et traces d'audit sous forme XML. `STORAGE_BACKEND=basex` permet de tester les fonctions de sécurité sur cette couche. Cette option reste désactivée par défaut tant que les routes métier de `api.py` ne sont pas toutes migrées; l'application ne doit pas être lancée avec cette option avant la fin du portage.
 
+Les routes de connexion/déconnexion, d'administration des comptes (création, rôle, activation) et les demandes d'inscription avec validation par l'administrateur ont maintenant une branche BaseX. Les scénarios BaseX correspondants créent leurs propres bases temporaires et vérifient l'activation après approbation, le verrouillage après échecs et la révocation des sessions lors d'un changement de rôle ou d'état.
+
 ## Commandes de diagnostic
 
 ```powershell

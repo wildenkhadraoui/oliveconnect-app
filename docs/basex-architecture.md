@@ -35,6 +35,10 @@ Les parcelles sont des éléments imbriqués dans leur verger, les affectations 
 
 BaseX protège les mises à jour d'une même requête comme une transaction. Les opérations qui mettent à jour plusieurs documents doivent donc être regroupées dans une requête XQuery Update unique; les routes métier seront migrées collection par collection.
 
+`backend/xml_repository.py` convertit les dictionnaires Python en documents XML puis relit les documents comme objets UML et dictionnaires snake_case. L'allocation d'un identifiant et l'écriture d'un nouveau document passent dans une même mise à jour BaseX.
+
+`backend/basex_identity.py` stocke aussi les comptes, sessions, paramètres et traces d'audit sous forme XML. `STORAGE_BACKEND=basex` permet de tester les fonctions de sécurité sur cette couche. Cette option reste désactivée par défaut tant que les routes métier de `api.py` ne sont pas toutes migrées; l'application ne doit pas être lancée avec cette option avant la fin du portage.
+
 ## Commandes de diagnostic
 
 ```powershell

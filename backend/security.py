@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import pbkdf2_hmac, sha256
 import secrets
 from . import config, database
+from .basex_identity import BaseXIdentityStore
 
 ROLES = {
     "farmer": "Agriculteur",
@@ -48,6 +49,18 @@ def ensure_demo_user():
         return None
     if _DEMO_USER is not None:
         return dict(_DEMO_USER)
+    if config.STORAGE_BACKEND == "basex":
+        store = BaseXIdentityStore()
+        row = store.user_by_email(DEMO_EMAIL)
+        if row and (not row["active"] or row["role"] != "admin"):
+            raise RuntimeError("Le compte démo réservé est inactif ou n'a pas le rôle administrateur.")
+        if not row:
+            digest, salt = password_record(secrets.token_urlsafe(48))
+            row = store.create_user(name=DEMO_NAME, email=DEMO_EMAIL, password_hash=digest,
+                                    salt=salt, role="admin")
+        _DEMO_USER = {key: row[key] for key in ("id", "name", "email", "role", "active")}
+        _DEMO_USER["csrf_token"] = _DEMO_CSRF
+        return dict(_DEMO_USER)
     with database.connect() as db:
         row = db.execute(
             "SELECT id,name,email,role,active FROM users WHERE lower(email)=lower(?)",
@@ -73,6 +86,9 @@ def issue_session(user_id):
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(32)
     expires = (utc_now() + timedelta(hours=SESSION_HOURS)).isoformat()
+    if config.STORAGE_BACKEND == "basex":
+        BaseXIdentityStore().create_session(token_digest(token), user_id, csrf, expires)
+        return token, csrf, expires
     with database.connect() as db:
         db.execute("INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
                    (token_digest(token), user_id, csrf, expires))
@@ -84,6 +100,15 @@ def resolve_session(token):
         return ensure_demo_user()
     if not token:
         return None
+    if config.STORAGE_BACKEND == "basex":
+        store = BaseXIdentityStore()
+        row = store.session_with_user(token_digest(token))
+        if not row or not row["active"]:
+            return None
+        if datetime.fromisoformat(row["expires_at"]) <= utc_now():
+            store.delete_session(token_digest(token))
+            return None
+        return row
     with database.connect() as db:
         row = db.execute("""
             SELECT u.id,u.name,u.email,u.role,u.active,s.csrf_token,s.expires_at
@@ -99,6 +124,9 @@ def resolve_session(token):
 
 def revoke_session(token):
     if token:
+        if config.STORAGE_BACKEND == "basex":
+            BaseXIdentityStore().delete_session(token_digest(token))
+            return
         with database.connect() as db:
             db.execute("DELETE FROM sessions WHERE token_hash=?", (token_digest(token),))
 
@@ -115,6 +143,9 @@ def require_role(user, *roles):
 
 
 def audit(actor_id, action, entity, entity_id=None, detail=""):
+    if config.STORAGE_BACKEND == "basex":
+        BaseXIdentityStore().log_audit(actor_id, action, entity, entity_id, detail)
+        return
     with database.connect() as db:
         db.execute("INSERT INTO audit_log(actor_id,action,entity,entity_id,detail) VALUES(?,?,?,?,?)",
                    (actor_id, action, entity, entity_id, detail[:500]))

@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend import config
 from backend.basex_db import BaseX13Session, BaseXDB
+from backend.xml_repository import XMLRepository
+from backend.basex_identity import BaseXIdentityStore
+from backend import security
 from backend import database as sqlite_source
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from migrate_sqlite_to_basex import migrate
@@ -69,6 +72,63 @@ class BaseXStorageTests(unittest.TestCase):
             saved = db.get("resources", "WRK-3")
             self.assertEqual(saved.tag, "worker")
             self.assertEqual(saved.get("id"), "3")
+
+    def test_repository_round_trips_python_records(self):
+        with BaseXDB(db_name=self.db_name) as db:
+            repository = XMLRepository(db)
+            identifier = repository.save("users", {
+                "name": "Compte test", "email": "repo@example.test", "password_hash": "h",
+                "salt": "s", "role": "farmer", "active": True,
+            })
+            record = repository.get("users", identifier)
+            self.assertEqual(record["email"], "repo@example.test")
+            self.assertEqual(record["active"], True)
+            self.assertEqual(repository.list("users", role="farmer")[0]["id"], identifier)
+
+    def test_identity_store_keeps_accounts_sessions_and_audit_in_basex(self):
+        from datetime import datetime, timedelta, timezone
+
+        with BaseXDB(db_name=self.db_name) as db:
+            store = BaseXIdentityStore(db)
+            user = store.create_user(name="Test", email="TEST@example.test",
+                                     password_hash="hash", salt="salt", role="farmer")
+            self.assertEqual(store.user_by_email("test@example.test")["id"], user["id"])
+            user["failed_attempts"] = 2
+            user["locked_until"] = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+            store.save_user(user)
+            self.assertEqual(store.user_by_id(user["id"])["failed_attempts"], 2)
+
+            expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+            store.create_session("a" * 64, user["id"], "csrf-test", expires)
+            resolved = store.session_with_user("a" * 64)
+            self.assertEqual(resolved["email"], "test@example.test")
+            self.assertEqual(resolved["csrf_token"], "csrf-test")
+            store.delete_session("a" * 64)
+            self.assertIsNone(store.session_with_user("a" * 64))
+
+            self.assertEqual(store.setting("maturity_threshold"), "0.72")
+            audit_id = store.log_audit(user["id"], "test", "user", user["id"], "audit test")
+        with BaseXDB(db_name=self.db_name) as db:
+            self.assertIsNotNone(db.get("audit", audit_id))
+
+    def test_security_session_lifecycle_uses_isolated_basex_database(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            user = store.create_user(name="Session Test", email="session@example.test",
+                                     password_hash="hash", salt="salt", role="farmer")
+            token, csrf, _expires = security.issue_session(user["id"])
+            resolved = security.resolve_session(token)
+            self.assertEqual(resolved["email"], "session@example.test")
+            self.assertEqual(resolved["csrf_token"], csrf)
+            security.audit(user["id"], "session_test", "user", user["id"])
+            security.revoke_session(token)
+            self.assertIsNone(security.resolve_session(token))
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("audit")), 1)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'

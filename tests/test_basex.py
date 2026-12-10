@@ -528,6 +528,7 @@ class BaseXStorageTests(unittest.TestCase):
             manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
             lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
             other_lead=store.create_user(name="Other Lead",email="other-lead@example.test",password_hash="h",salt="s",role="team_lead")
+            logistics=store.create_user(name="Logistics",email="logistics@example.test",password_hash="h",salt="s",role="logistics_manager")
             outsider=store.create_user(name="Outsider",email="outsider@example.test",password_hash="h",salt="s",role="farmer")
             orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
                 name="Tour Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
@@ -555,6 +556,19 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(api.handle("GET","/api/tours",{},{},{},
                 {"id":outsider["id"],"role":"farmer"},""),[])
             self.assertEqual(BaseXDomainStore().harvest_by_id(harvest["id"])["status"],"scheduled")
+            bin_resource=api.handle("POST","/api/resources",{}, {"kind":"bin","code":"BIN-1",
+                "name":"Benne 1","capacity_kg":800,"quantity":1},{},
+                {"id":logistics["id"],"role":"logistics_manager"},"")
+            assignment=api.handle("POST","/api/tours/assign",{}, {"tour_id":tour["id"],
+                "assignments":[{"resource_id":bin_resource["id"],"quantity":1}]},{},manager_actor,"")
+            self.assertEqual(assignment["count"],1)
+            resource_rows=api.handle("GET","/api/resources",{},{},{},
+                {"id":logistics["id"],"role":"logistics_manager"},"")
+            self.assertEqual(resource_rows[0]["code"],"BIN-1")
+            with self.assertRaises(api.APIError) as linked:
+                api.handle("DELETE",f"/api/resources/{bin_resource['id']}",{},{},{},
+                    {"id":logistics["id"],"role":"logistics_manager"},"")
+            self.assertEqual(linked.exception.status,409)
             with self.assertRaises(api.APIError) as hidden_tour:
                 api.handle("PATCH","/api/tours/progress",{}, {"tour_id":tour["id"],"status":"in_progress"},{},
                     {"id":other_lead["id"],"role":"team_lead"},"")
@@ -570,6 +584,7 @@ class BaseXStorageTests(unittest.TestCase):
                 self.assertEqual(len(db.find("notifications",userId=farmer["id"])),4)
                 self.assertEqual(len(db.find("audit",action="plan")),1)
                 self.assertEqual(len(db.find("audit",action="progress")),2)
+                self.assertEqual(len(db.find("deliveries",tourId=tour["id"])),1)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

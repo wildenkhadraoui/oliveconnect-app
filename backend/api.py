@@ -762,6 +762,17 @@ def handle(method,path,query,body,headers,user,token):
             if rid<=0 or qty<=0: raise APIError(400,"Une ressource et une quantité positive sont requises.")
             ids.append(rid)
         if len(ids)!=len(set(ids)): raise APIError(400,"Chaque ressource ne peut être sélectionnée qu'une fois.")
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().assign_resources(tid,[{"resource_id":int(item["resource_id"]),
+                "quantity":int(item.get("quantity",1))} for item in items],user["id"])
+            errors={"tour":(409,"Tournée non modifiable."),"unavailable":(409,"Ressource indisponible."),
+                "availability":(409,"Ressource indisponible sur la période de la tournée."),
+                "blocked":(409,"La ressource est bloquée sur cette date."),
+                "conflict":(409,"La ressource est déjà affectée à une tournée."),
+                "quantity":(409,"La quantité demandée dépasse le stock disponible.")}
+            if result.get("error") in errors:
+                code,message=errors[result["error"]]; raise APIError(code,message)
+            return result
         with database.connect() as db:
             t=db.execute("SELECT * FROM tours WHERE id=? AND status='planned'",(tid,)).fetchone()
             if not t: raise APIError(409,"Tournée non modifiable.")
@@ -820,6 +831,7 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid,"warning":warning}
     if path=="/api/resources" and method=="GET":
         need(user,"logistics_manager","collection_manager","admin","team_lead")
+        if config.STORAGE_BACKEND == "basex": return BaseXDomainStore().resources()
         with database.connect() as db: return rows(db.execute("SELECT * FROM resources ORDER BY kind,name").fetchall())
     if path=="/api/resources" and method=="POST":
         need(user,"logistics_manager","admin"); kind=body.get("kind")
@@ -834,6 +846,13 @@ def handle(method,path,query,body,headers,user,token):
         start=dte(body["availability_start"],"availability_start") if body.get("availability_start") else None
         end=dte(body["availability_end"],"availability_end") if body.get("availability_end") else None
         if start and end and end<start: raise APIError(400,"Période de disponibilité invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().create_resource(kind=kind,code=code,name=name,
+                specialty=body.get("specialty", ""),plate=body.get("plate", ""),capacity_kg=cap,
+                quantity=qty,state=state,availability_start=start,availability_end=end,
+                notes=body.get("notes", ""),actor_id=user["id"])
+            if result is None: raise APIError(409,"Code de ressource déjà utilisé.")
+            return result
         with database.connect() as db:
             try: c=db.execute("""INSERT INTO resources(kind,code,name,specialty,plate,capacity_kg,quantity,state,availability_start,availability_end,notes)
                                  VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -843,6 +862,24 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid}
     if len(p)==3 and p[1]=="resources" and method=="PATCH":
         need(user,"logistics_manager","admin"); rid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); resource=domain.resource_by_id(rid)
+            if not resource: raise APIError(404,"Ressource introuvable.")
+            state=body.get("state",resource["state"])
+            if state not in ("available","unavailable","maintenance"): raise APIError(400,"État invalide.")
+            qty_value=num(body,"quantity",1,1e6,resource["quantity"]); qty=int(qty_value)
+            cap=num(body,"capacity_kg",0,1e8,resource.get("capacity_kg",0))
+            if qty!=qty_value: raise APIError(400,"La quantité doit être un nombre entier.")
+            if qty<1: raise APIError(400,"La quantité doit être positive.")
+            if resource["kind"]=="bin" and cap<=0: raise APIError(400,"Capacité de benne positive requise.")
+            start=dte(body["availability_start"],"availability_start") if body.get("availability_start") else None if "availability_start" in body else resource.get("availability_start")
+            end=dte(body["availability_end"],"availability_end") if body.get("availability_end") else None if "availability_end" in body else resource.get("availability_end")
+            if start and end and end<start: raise APIError(400,"Période de disponibilité invalide.")
+            result=domain.update_resource(rid,name=txt(body,"name",False,120) or resource["name"],
+                specialty=body.get("specialty",resource.get("specialty", "")),plate=body.get("plate",resource.get("plate", "")),
+                state=state,quantity=qty,capacity_kg=cap,availability_start=start,availability_end=end,
+                notes=body.get("notes",resource.get("notes", "")),actor_id=user["id"])
+            return result
         with database.connect() as db:
             r=db.execute("SELECT * FROM resources WHERE id=?",(rid,)).fetchone()
             if not r: raise APIError(404,"Ressource introuvable.")
@@ -863,6 +900,11 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":rid,"state":state}
     if len(p)==3 and p[1]=="resources" and method=="DELETE":
         need(user,"logistics_manager","admin"); rid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().delete_resource(rid,user["id"])
+            if result=="missing": raise APIError(404,"Ressource introuvable.")
+            if result=="linked": raise APIError(409,"Cette ressource est liée à une tournée ou à une réception et ne peut pas être supprimée.")
+            return {"id":rid,"deleted":True}
         with database.connect() as db:
             r=db.execute("SELECT * FROM resources WHERE id=?",(rid,)).fetchone()
             if not r: raise APIError(404,"Ressource introuvable.")

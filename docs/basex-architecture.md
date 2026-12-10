@@ -51,6 +51,8 @@ Les alertes sont lues depuis BaseX avec leur verger, leur auteur, les dernières
 
 La liste des tournées est filtrée par rôle dans BaseX. La vérification de maturité et la planification lient les récoltes au document tournée, changent leurs statuts et conservent l'historique, les notifications et l'audit. Une dérogation explicite permet de planifier malgré un niveau de maturité insuffisant. Le chef d'équipe affecté peut démarrer puis terminer la tournée; chaque transition actualise les récoltes liées.
 
+Les ressources sont stockées par code dans BaseX et leurs opérations de création, lecture, modification et suppression vérifient l'identifiant et les liens aux tournées. L'affectation contrôle la disponibilité, les blocages de calendrier et les conflits de date; les bennes produisent un document de livraison associé.
+
 ## Commandes de diagnostic
 
 ```powershell

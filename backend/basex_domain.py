@@ -223,6 +223,117 @@ class BaseXDomainStore:
         identity.log_audit(actor["id"],"progress","tour",int(tour_id),status)
         return {"id":int(tour_id),"status":status}
 
+    def resources(self):
+        with self._db() as db:
+            items=[]
+            for node in db.find("resources"):
+                item=_attrs(node); item["kind"]=node.tag
+                items.append(item)
+        return sorted(items,key=lambda item:(item.get("kind", ""),item.get("name", "").casefold()))
+
+    def resource_by_id(self, resource_id):
+        return next((item for item in self.resources() if item.get("id")==int(resource_id)),None)
+
+    def create_resource(self, *, kind, code, name, specialty="", plate="", capacity_kg=0,
+                        quantity=1, state="available", availability_start=None,
+                        availability_end=None, notes="", actor_id=None):
+        with self._db() as db:
+            if db.get("resources",code) is not None:
+                return None
+            identifier=db.next_id("resources")
+            attrs={"id":str(identifier),"code":code,"name":name,"quantity":str(int(quantity)),
+                "state":state,"active":"true","notes":notes[:500]}
+            if specialty: attrs["specialty"]=specialty[:100]
+            if plate: attrs["plate"]=plate[:40]
+            if kind=="bin": attrs["capacityKg"]=str(capacity_kg)
+            if availability_start: attrs["availabilityStart"]=availability_start
+            if availability_end: attrs["availabilityEnd"]=availability_end
+            db.put("resources",code,ET.Element(kind,attrs))
+        BaseXIdentityStore().log_audit(actor_id,"create","resource",identifier,kind)
+        return {"id":identifier}
+
+    def update_resource(self, resource_id, *, name, specialty, plate, state, quantity,
+                        capacity_kg, availability_start, availability_end, notes, actor_id):
+        with self._db() as db:
+            node=next((item for item in db.find("resources") if item.get("id")==str(int(resource_id))),None)
+            if node is None: return None
+            node.set("name",name)
+            if node.tag=="worker" and specialty: node.set("specialty",specialty)
+            elif node.get("specialty") is not None: del node.attrib["specialty"]
+            if node.tag=="tractor" and plate: node.set("plate",plate)
+            elif node.get("plate") is not None: del node.attrib["plate"]
+            node.set("state",state); node.set("quantity",str(int(quantity))); node.set("notes",notes[:500])
+            node.set("availabilityStart",availability_start) if availability_start else node.attrib.pop("availabilityStart",None)
+            node.set("availabilityEnd",availability_end) if availability_end else node.attrib.pop("availabilityEnd",None)
+            if node.tag=="bin": node.set("capacityKg",str(capacity_kg))
+            db.put("resources",node.get("code"),node)
+        BaseXIdentityStore().log_audit(actor_id,"update","resource",int(resource_id),state)
+        return {"id":int(resource_id),"state":state}
+
+    def delete_resource(self, resource_id, actor_id):
+        with self._db() as db:
+            node=next((item for item in db.find("resources") if item.get("id")==str(int(resource_id))),None)
+            if node is None: return "missing"
+            code=node.get("code")
+            for tour in db.find("tours"):
+                if any(item.get("resourceRef")==code for item in tour.findall("assignment")):
+                    return "linked"
+            for collection,attr in (("deliveries","binId"),("harvest_entries","binId")):
+                if any(item.get(attr)==str(int(resource_id)) for item in db.find(collection)):
+                    return "linked"
+            for block in db.find("resource_blocks",resourceId=int(resource_id)):
+                db.delete("resource_blocks",block.get("id"))
+            db.delete("resources",code)
+        BaseXIdentityStore().log_audit(actor_id,"delete","resource",int(resource_id),code)
+        return "deleted"
+
+    def assign_resources(self, tour_id, assignments, actor_id):
+        with self._db() as db:
+            tour=db.get("tours",int(tour_id))
+            if tour is None or tour.get("status")!="planned": return {"error":"tour"}
+            day=tour.get("scheduledDate", "")
+            all_resources={item.get("code"):item for item in db.find("resources")}
+            tours=db.find("tours")
+            blocks=db.find("resource_blocks")
+            for item in assignments:
+                resource=next((node for node in all_resources.values() if node.get("id")==str(item["resource_id"])),None)
+                if resource is None or resource.get("active")!="true" or resource.get("state")!="available":
+                    return {"error":"unavailable"}
+                start=resource.get("availabilityStart"); end=resource.get("availabilityEnd")
+                if start and day<start or end and day>end:
+                    return {"error":"availability","name":resource.get("name")}
+                if any(block.get("resourceId")==str(item["resource_id"]) and block.get("startDate","")<=day<=block.get("endDate","") for block in blocks):
+                    return {"error":"blocked","name":resource.get("name")}
+                code=resource.get("code")
+                for other in tours:
+                    if other.get("id")==str(int(tour_id)) or other.get("scheduledDate")!=day or other.get("status") in ("completed","cancelled"):
+                        continue
+                    if any(assignment.get("resourceRef")==code for assignment in other.findall("assignment")):
+                        return {"error":"conflict","name":resource.get("name")}
+                if resource.tag=="equipment":
+                    used=sum(int(assignment.get("quantity","0")) for other in tours
+                        if other.get("id")!=str(int(tour_id)) and other.get("scheduledDate")==day
+                        and other.get("status") not in ("completed","cancelled")
+                        for assignment in other.findall("assignment") if assignment.get("resourceRef")==code)
+                    if used+item["quantity"]>int(resource.get("quantity","1")):
+                        return {"error":"quantity","name":resource.get("name")}
+            for node in tour.findall("assignment")+tour.findall("delivery"):
+                tour.remove(node)
+            for item in assignments:
+                resource=next(node for node in all_resources.values() if node.get("id")==str(item["resource_id"]))
+                ET.SubElement(tour,"assignment",{"resourceRef":resource.get("code"),"quantity":str(item["quantity"])})
+                if resource.tag=="bin":
+                    delivery=ET.Element("delivery",{"tourId":str(int(tour_id)),"binId":str(item["resource_id"]),
+                        "status":"in_transit","createdAt":datetime.now().astimezone().isoformat()})
+                    delivery_id=db.put_next_id("deliveries",delivery)
+                    delivery.set("id",str(delivery_id))
+                    # Link the collection record to the tour for tour and calendar views.
+                    ET.SubElement(tour,"delivery",{"ref":str(delivery_id)})
+            tour.set("updatedAt",datetime.now().astimezone().isoformat())
+            db.put("tours",int(tour_id),tour)
+        BaseXIdentityStore().log_audit(actor_id,"assign","tour",int(tour_id),str(assignments))
+        return {"tour_id":int(tour_id),"count":len(assignments)}
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

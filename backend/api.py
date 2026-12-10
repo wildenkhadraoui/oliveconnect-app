@@ -2,7 +2,7 @@ import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from . import config, database, security, xml_service
+from . import config, database, security, xml_service, simulators, models
 
 
 def _gemini_ssl_context():
@@ -21,6 +21,9 @@ class APIError(Exception):
         super().__init__(message); self.status=status
         self.payload={"error":message}
         if details is not None: self.payload["details"]=details
+
+class XMLResponse(str):
+    """Réponse texte envoyée avec le type MIME XML."""
 
 def txt(b,k,required=True,limit=3000):
     v=str(b.get(k,"")).strip()
@@ -57,9 +60,8 @@ def alert_history(db,aid,user,status,note=""):
     db.execute("INSERT INTO alert_history(alert_id,actor_id,status,note) VALUES(?,?,?,?)",
                (aid,user["id"] if user else None,status,note[:800]))
 def record_generated_xml(db,user,kind,filename,root):
-    xml=xml_service.serialize_xml(root)
     try:
-        xml_service.validate_xml(kind,xml)
+        xml=xml_service.serialiser(models.XMLObject.from_xml(root),kind)
     except ValueError as exc:
         raise APIError(500,"Le document XML généré n'est pas conforme au XSD : "+str(exc))
     db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Document métier conforme au XSD.',?)",
@@ -264,6 +266,12 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/session" and method=="GET":
         return {"user":{k:user[k] for k in ("id","name","email","role")} if user else None,
                 "csrf":user["csrf_token"] if user else "", "demo":config.DEMO_MODE}
+    if path in ("/api/external/weather","/api/external/maturity","/api/external/mill-capacity") and method=="GET":
+        need(user,"admin","collection_manager","mill_manager")
+        if path.endswith("mill-capacity"): return XMLResponse(simulators.PressoirSimule.generer_xml())
+        with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
+        maker=simulators.StationMeteoSimulee if path.endswith("weather") else simulators.CapteurMaturiteSimule
+        return XMLResponse(maker.generer_xml(vergers))
     if path=="/api/auth/login" and method=="POST":
         email=txt(body,"email",limit=254).lower(); password=txt(body,"password",limit=200)
         failure=None
@@ -821,7 +829,7 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/xml/validate" and method=="POST":
         need(user,"admin","collection_manager"); kind=txt(body,"kind",limit=40); xml=txt(body,"xml",limit=2_000_000)
         try:
-            root=xml_service.validate_xml(kind,xml)
+            objet=xml_service.deserialiser(kind,xml); root=objet.to_xml()
             with database.connect() as db: db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Conforme au XSD.',?)",(kind,body.get("filename",""),user["id"]))
             return {"valid":True,"root":root.tag}
         except ValueError as e:
@@ -834,7 +842,7 @@ def handle(method,path,query,body,headers,user,token):
             try: retry_of=int(retry_of)
             except (TypeError,ValueError): raise APIError(400,"Référence de reprise invalide.")
         filename=txt(body,"filename",False,255)
-        try: root=xml_service.validate_xml(kind,xml)
+        try: root=xml_service.deserialiser(kind,xml).to_xml()
         except ValueError as e:
             log_xml_import_failure(kind,filename,str(e),user,xml,retry_of)
             raise APIError(422,str(e))
@@ -876,13 +884,13 @@ def handle(method,path,query,body,headers,user,token):
                     if plot_area>values[2]+0.0001: raise APIError(400,"La surface des parcelles dépasse celle du verger.")
                     # Return the number of top-level orchard reference records; plots are nested details.
                     count+=1
-                for n in root.findall("./resources/resource"):
+                for n in root.findall("./resources/*"):
                     db.execute("""INSERT INTO resources(kind,code,name,specialty,plate,capacity_kg,quantity,state,active,availability_start,availability_end,notes)
                                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET kind=excluded.kind,name=excluded.name,
                                   specialty=excluded.specialty,plate=excluded.plate,capacity_kg=excluded.capacity_kg,quantity=excluded.quantity,
                                   state=excluded.state,active=excluded.active,availability_start=excluded.availability_start,
                                   availability_end=excluded.availability_end,notes=excluded.notes""",
-                               (n.get("kind"),n.get("code"),n.get("name"),n.get("specialty","")[:100],n.get("plate","")[:40],float(n.get("capacityKg","0")),int(n.get("quantity","1")),n.get("state","available"),int(n.get("active","true").lower() in ("true","1")),n.get("availabilityStart"),n.get("availabilityEnd"),n.get("notes","")[:500]))
+                               (n.tag,n.get("code"),n.get("name"),n.get("specialty","")[:100],n.get("plate","")[:40],float(n.get("capacityKg","0")),int(n.get("quantity","1")),n.get("state","available"),int(n.get("active","true").lower() in ("true","1")),n.get("availabilityStart"),n.get("availabilityEnd"),n.get("notes","")[:500]))
                     count+=1
                 for n in root.findall("./mills/mill"):
                     if n.get("periodEnd")<n.get("periodStart"): raise APIError(400,"Période de capacité du pressoir invalide.")
@@ -911,10 +919,119 @@ def handle(method,path,query,body,headers,user,token):
                     if n.get("periodEnd")<n.get("periodStart"): raise APIError(400,"Période de capacité invalide.")
                     db.execute("INSERT INTO mill_capacities(mill_name,capacity_kg,period_start,period_end,source) VALUES(?,?,?,?, 'xml')",
                         (n.get("mill"),float(n.get("capacityKg")),n.get("periodStart"),n.get("periodEnd"))); count+=1
+            elif kind=="tour":
+                for tour in root.findall("./tours/tour"):
+                    harvest_refs=[int(x.get("ref")) for x in tour.findall("./harvestRef")]
+                    assignments=tour.findall("./assignment")
+                    harvest_rows=[]
+                    for hid in harvest_refs:
+                        row=db.execute("SELECT id FROM harvest_requests WHERE id=?",(hid,)).fetchone()
+                        if not row: raise APIError(400,f"La récolte {hid} n'existe pas dans la base.")
+                        harvest_rows.append(hid)
+                    resource_rows=[]
+                    for assignment in assignments:
+                        resource=db.execute("SELECT id FROM resources WHERE code=?",(assignment.get("resourceRef"),)).fetchone()
+                        if not resource: raise APIError(400,f"La ressource {assignment.get('resourceRef')} n'existe pas dans la base.")
+                        resource_rows.append((resource["id"],int(assignment.get("quantity","1"))))
+                    existing=db.execute("SELECT id FROM tours WHERE id=?",(int(tour.get("id")),)).fetchone()
+                    if existing:
+                        tid=existing["id"]
+                        db.execute("UPDATE tours SET scheduled_date=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                                   (tour.get("scheduledDate"),tour.get("status"),tid))
+                        db.execute("DELETE FROM assignments WHERE tour_id=?",(tid,))
+                        db.execute("DELETE FROM tour_harvests WHERE tour_id=?",(tid,))
+                    else:
+                        cur=db.execute("INSERT INTO tours(id,scheduled_date,lead_user_id,manager_id,status,notes) VALUES(?,?,?,?,?,'Import XML')",
+                                       (int(tour.get("id")),tour.get("scheduledDate"),None,user["id"],tour.get("status")))
+                        tid=cur.lastrowid
+                    for hid in harvest_rows:
+                        db.execute("INSERT INTO tour_harvests(tour_id,harvest_id) VALUES(?,?)",(tid,hid))
+                    for rid,quantity in resource_rows:
+                        db.execute("INSERT INTO assignments(tour_id,resource_id,quantity) VALUES(?,?,?)",(tid,rid,quantity))
+                    count+=1
+            elif kind=="harvest":
+                orchard_id=int(root.get("orchardRef")); parent_orchard=db.execute("SELECT id,owner_id FROM orchards WHERE id=?",(orchard_id,)).fetchone()
+                if not parent_orchard: raise APIError(400,f"Ligne 1 : le verger orchardRef={orchard_id} n'existe pas dans la base.")
+                hid=int(root.get("id")); existing=db.execute("SELECT orchard_id FROM harvest_requests WHERE id=?",(hid,)).fetchone()
+                if existing and int(existing["orchard_id"])!=orchard_id: raise APIError(400,"La récolte existe déjà pour un autre verger.")
+                values=(root.get("type"),root.get("desiredDate"),float(root.get("estimatedKg")),root.get("status"))
+                if existing:
+                    db.execute("UPDATE harvest_requests SET harvest_type=?,desired_date=?,estimated_kg=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",values+(hid,))
+                else:
+                    db.execute("INSERT INTO harvest_requests(id,orchard_id,owner_id,harvest_type,desired_date,estimated_kg,status) VALUES(?,?,?,?,?,?,?)",
+                               (hid,orchard_id,parent_orchard["owner_id"])+values)
+                count=1
+            elif kind=="alert":
+                orchard_id=int(root.get("orchardRef")); parent_orchard=db.execute("SELECT id,owner_id FROM orchards WHERE id=?",(orchard_id,)).fetchone()
+                if not parent_orchard: raise APIError(400,f"Ligne 1 : le verger orchardRef={orchard_id} n'existe pas dans la base.")
+                aid=int(root.get("id")); existing=db.execute("SELECT orchard_id FROM alerts WHERE id=?",(aid,)).fetchone()
+                if existing and int(existing["orchard_id"])!=orchard_id: raise APIError(400,"L'alerte existe déjà pour un autre verger.")
+                values=(root.get("type"),root.get("description"),float(root.get("latitude")),float(root.get("longitude")),root.get("status"))
+                if existing:
+                    db.execute("UPDATE alerts SET alert_type=?,description=?,latitude=?,longitude=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",values+(aid,))
+                else:
+                    db.execute("INSERT INTO alerts(id,orchard_id,owner_id,alert_type,description,latitude,longitude,status) VALUES(?,?,?,?,?,?,?,?)",
+                               (aid,orchard_id,parent_orchard["owner_id"])+values)
+                count=1
             else: raise APIError(400,"Import non disponible pour ce XML.")
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,retry_of) VALUES('import',?,?, 'success',?,?,?)",
                        (kind,filename,f"{count} lignes importées.",user["id"],retry_of))
             return {"imported":count,"kind":kind}
+    sync_kinds={"/api/xml/sync/weather":"weather","/api/xml/sync/maturity":"maturity","/api/xml/sync/mill-capacity":"capacity"}
+    if path in sync_kinds and method=="POST":
+        need(user,"admin"); kind=sync_kinds[path]
+        if kind=="capacity": xml=simulators.PressoirSimule.generer_xml()
+        else:
+            with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
+            maker=simulators.StationMeteoSimulee if kind=="weather" else simulators.CapteurMaturiteSimule
+            xml=maker.generer_xml(vergers)
+        xml_service.validate_xml(kind,xml)
+        imported=handle("POST","/api/xml/import",query,{"kind":kind,"xml":xml,"filename":"simulation.xml"},headers,user,token)
+        with database.connect() as db:
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('sync',?,'simulation.xml','success',?,?,?)",
+                       (kind,f"{imported['imported']} mesure(s) synchronisée(s).",user["id"],xml))
+        return {"imported":imported["imported"],"kind":kind,"xml":xml}
+    if path=="/api/xml/export/tours" and method=="POST":
+        need(user,"collection_manager","logistics_manager","admin")
+        with database.connect() as db:
+            root=xml_service.etree.Element("tourPlan",{"generatedAt":datetime.now(timezone.utc).isoformat()})
+            orchards_el=xml_service.etree.SubElement(root,"orchards")
+            harvests_el=xml_service.etree.SubElement(root,"harvests")
+            resources_el=xml_service.etree.SubElement(root,"resources")
+            tours_el=xml_service.etree.SubElement(root,"tours")
+            tours=db.execute("SELECT t.* FROM tours t WHERE EXISTS(SELECT 1 FROM assignments a WHERE a.tour_id=t.id) ORDER BY t.scheduled_date,t.id").fetchall()
+            total=db.execute("SELECT COUNT(*) FROM tours").fetchone()[0]
+            skipped=total-len(tours); orchards={}; harvest_xml_by_id={}; resources={}
+            for t in tours:
+                refs=[]
+                harvest_db_rows=db.execute("SELECT h.*,o.id oid,o.name orchard_name,o.owner_id,o.latitude,o.longitude,o.area_ha,o.variety,o.tree_count,o.status orchard_status,o.publicly_visible,u.email FROM tour_harvests th JOIN harvest_requests h ON h.id=th.harvest_id JOIN orchards o ON o.id=h.orchard_id JOIN users u ON u.id=o.owner_id WHERE th.tour_id=?",(t["id"],)).fetchall()
+                for h in harvest_db_rows:
+                    oid=int(h["oid"]); hid=int(h["id"]); refs.append(hid)
+                    orchards.setdefault(oid,{"id":str(oid),"name":h["orchard_name"],"ownerEmail":h["email"],"latitude":str(h["latitude"]),"longitude":str(h["longitude"]),"areaHa":str(h["area_ha"]),"variety":h["variety"],"treeCount":str(h["tree_count"]),"status":h["orchard_status"],"publiclyVisible":"true" if h["publicly_visible"] else "false"})
+                    harvest_xml_by_id.setdefault(hid,{"id":str(hid),"orchardRef":str(oid),"type":h["harvest_type"],"status":h["status"],"desiredDate":h["desired_date"],"estimatedKg":str(h["estimated_kg"]),"createdAt":h["created_at"].replace(" ","T")+"Z"})
+                if not refs: continue
+                lead=db.execute("SELECT email FROM users WHERE id=?",(t["lead_user_id"],)).fetchone() if t["lead_user_id"] else None
+                te=xml_service.etree.SubElement(tours_el,"tour",{"id":str(t["id"]),"scheduledDate":t["scheduled_date"],"status":t["status"]})
+                if lead: te.set("leadUser",lead["email"])
+                for hid in refs: xml_service.etree.SubElement(te,"harvestRef",{"ref":str(hid)})
+                assigned=db.execute("SELECT a.quantity,r.* FROM assignments a JOIN resources r ON r.id=a.resource_id WHERE a.tour_id=?",(t["id"],)).fetchall()
+                for r in assigned:
+                    if r["kind"]=="bin" and float(r["capacity_kg"] or 0)<=0: raise APIError(400,f"La benne {r['code']} n'a pas de capacité : export impossible.")
+                    attrs={"code":r["code"],"name":r["name"],"quantity":str(r["quantity"]),"state":r["state"],"active":"true" if r["active"] else "false"}
+                    if r["kind"]=="bin": attrs["capacityKg"]=str(r["capacity_kg"])
+                    if r["kind"]=="worker" and r["specialty"]: attrs["specialty"]=r["specialty"]
+                    if r["kind"]=="tractor" and r["plate"]: attrs["plate"]=r["plate"]
+                    resources.setdefault(r["code"],(r["kind"],attrs))
+                    xml_service.etree.SubElement(te,"assignment",{"resourceRef":r["code"],"quantity":str(r["quantity"])})
+            for attrs in orchards.values(): xml_service.etree.SubElement(orchards_el,"orchard",attrs)
+            for attrs in harvest_xml_by_id.values(): xml_service.etree.SubElement(harvests_el,"harvest",attrs)
+            for code,(kind,attrs) in resources.items(): xml_service.etree.SubElement(resources_el,kind,attrs)
+            try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")
+            except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
+            message=f"{len(tours)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('export','tour','tour-export.xml','success',?,?,?)",(message,user["id"],xml))
+            audit(db,user,"export","tour",None,message)
+            return {"filename":"tour-export.xml","xml":xml,"message":message}
     if path=="/api/xml/export/resources" and method=="POST":
         need(user,"logistics_manager","admin")
         with database.connect() as db:
@@ -924,14 +1041,17 @@ def handle(method,path,query,body,headers,user,token):
             resources_el=xml_service.etree.SubElement(root,"resources")
             resources=db.execute("SELECT * FROM resources ORDER BY kind,code").fetchall()
             for r in resources:
-                attrs={"kind":r["kind"],"code":r["code"],"name":r["name"],
-                       "capacityKg":str(r["capacity_kg"]),"quantity":str(r["quantity"]),
+                if r["kind"] == "bin" and (r["capacity_kg"] is None or float(r["capacity_kg"]) <= 0):
+                    raise APIError(400,f"La benne {r['code']} n'a pas de capacité : export impossible.")
+                attrs={"code":r["code"],"name":r["name"],"quantity":str(r["quantity"]),
                        "state":r["state"],"active":"true" if r["active"] else "false"}
-                for key,column in (("specialty","specialty"),("plate","plate"),
-                                   ("availabilityStart","availability_start"),("availabilityEnd","availability_end"),
+                if r["kind"] == "bin": attrs["capacityKg"]=str(r["capacity_kg"])
+                if r["kind"] == "worker" and r["specialty"]: attrs["specialty"]=r["specialty"]
+                if r["kind"] == "tractor" and r["plate"]: attrs["plate"]=r["plate"]
+                for key,column in (("availabilityStart","availability_start"),("availabilityEnd","availability_end"),
                                    ("notes","notes")):
                     if r[column]: attrs[key]=str(r[column])
-                xml_service.etree.SubElement(resources_el,"resource",attrs)
+                xml_service.etree.SubElement(resources_el,r["kind"],attrs)
             mills=db.execute("SELECT mill_name,capacity_kg,period_start,period_end FROM mill_capacities ORDER BY mill_name,period_start").fetchall()
             if mills:
                 mills_el=xml_service.etree.SubElement(root,"mills")
@@ -939,8 +1059,7 @@ def handle(method,path,query,body,headers,user,token):
                     xml_service.etree.SubElement(mills_el,"mill",{
                         "name":m["mill_name"],"capacityKg":str(m["capacity_kg"]),
                         "periodStart":m["period_start"],"periodEnd":m["period_end"]})
-            xml=xml_service.serialize_xml(root)
-            try: xml_service.validate_xml("references",xml)
+            try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"references")
             except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','references','references-export.xml','success',?,?)",
                        (f"{len(resources)} ressource(s) et {len(mills)} capacité(s) exportée(s).",user["id"]))
@@ -964,9 +1083,41 @@ def handle(method,path,query,body,headers,user,token):
             if metrics["start_date"]: root.set("periodStart",metrics["start_date"])
             root.set("periodEnd",metrics["end_date"])
             root.set("period",metrics["period"])
-            xml=xml_service.serialize_xml(root); xml_service.validate_xml("report",xml)
+            xml=xml_service.serialiser(models.XMLObject.from_xml(root),"report")
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','report','campaign-report.xml','success','Rapport XML valide.',?)",(user["id"],))
             return {"filename":"campaign-report.xml","xml":xml}
+    if path=="/api/xml/consistency" and method=="GET":
+        need(user,"admin"); results=[]
+        exporters={
+            "references": lambda: handle("POST","/api/xml/export/resources",query,{},headers,user,token)["xml"],
+            "tour": lambda: handle("POST","/api/xml/export/tours",query,{},headers,user,token)["xml"],
+            "report": lambda: handle("POST","/api/xml/export/report",query,{"period":"season"},headers,user,token)["xml"],
+        }
+        with database.connect() as db:
+            total_h=db.execute("SELECT COUNT(*) FROM harvest_requests").fetchone()[0]
+            total_a=db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+        for kind in ("references","tour","report","harvest","alert"):
+            try:
+                if kind=="tour":
+                    with database.connect() as db: active_tours=db.execute("SELECT COUNT(DISTINCT t.id) FROM tours t JOIN assignments a ON a.tour_id=t.id").fetchone()[0]
+                    if not active_tours:
+                        results.append({"kind":kind,"objets":0,"valide":True,"identiques":True,"message":"Aucune tournée affectée à vérifier."}); continue
+                if kind in exporters: xml=exporters[kind]()
+                elif kind=="harvest":
+                    with database.connect() as db: row=db.execute("SELECT h.*,o.id orchard_ref FROM harvest_requests h JOIN orchards o ON o.id=h.orchard_id ORDER BY h.id LIMIT 1").fetchone()
+                    if not row: results.append({"kind":kind,"objets":0,"valide":True,"identiques":True,"message":"Aucun objet à vérifier."}); continue
+                    root=xml_service.etree.Element("harvest",{"id":str(row["id"]),"orchardRef":str(row["orchard_ref"]),"type":row["harvest_type"],"status":row["status"],"desiredDate":row["desired_date"],"estimatedKg":str(row["estimated_kg"]),"createdAt":row["created_at"].replace(" ","T")+"Z"})
+                    xml=xml_service.serialiser(models.XMLObject.from_xml(root),kind)
+                else:
+                    with database.connect() as db: row=db.execute("SELECT a.* FROM alerts a ORDER BY a.id LIMIT 1").fetchone()
+                    if not row: results.append({"kind":kind,"objets":0,"valide":True,"identiques":True,"message":"Aucun objet à vérifier."}); continue
+                    root=xml_service.etree.Element("orchardAlert",{"id":str(row["id"]),"orchardRef":str(row["orchard_id"]),"type":row["alert_type"],"status":row["status"],"description":row["description"],"latitude":str(row["latitude"]),"longitude":str(row["longitude"]),"createdAt":row["created_at"].replace(" ","T")+"Z"})
+                    xml=xml_service.serialiser(models.XMLObject.from_xml(root),kind)
+                obj=xml_service.deserialiser(kind,xml); rebuilt=xml_service.serialiser(obj,kind); same=obj==xml_service.deserialiser(kind,rebuilt)
+                results.append({"kind":kind,"objets":(total_h if kind=="harvest" else total_a if kind=="alert" else 1),"valide":True,"identiques":same,"message":"Objet → XML XSD → objet."})
+            except Exception as exc:
+                results.append({"kind":kind,"objets":0,"valide":False,"identiques":False,"message":str(exc)[:400]})
+        return results
     if len(p)==4 and p[1]=="xml" and p[2]=="retry" and method=="POST":
         need(user,"admin"); exchange_id=int(p[3])
         with database.connect() as db:

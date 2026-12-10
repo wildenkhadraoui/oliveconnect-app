@@ -2,9 +2,34 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse, parse_qs, unquote
 import json, mimetypes, os
+import threading
 from . import api, config, database, security
 
 MAX_BODY = 2_100_000
+_SYNC_STOP = threading.Event()
+
+
+def _sync_periodically():
+    """Charge les simulateurs périodiquement; une panne n'arrête jamais HTTP."""
+    def cycle():
+        for endpoint, kind in (("/api/xml/sync/weather","weather"),("/api/xml/sync/maturity","maturity"),("/api/xml/sync/mill-capacity","capacity")):
+            try:
+                with database.connect() as db:
+                    row=db.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+                system_user={"id":row["id"] if row else None,"role":"admin"}
+                api.handle("POST",endpoint,{}, {}, {},system_user,"")
+            except Exception as exc:
+                print(f"Synchronisation automatique {kind} refusée : {exc}")
+    cycle()
+    while not _SYNC_STOP.is_set():
+        try:
+            with database.connect() as db:
+                row=db.execute("SELECT value FROM settings WHERE key='import_frequency_minutes'").fetchone()
+            minutes=max(1,int(float(row["value"]))) if row else 30
+        except Exception:
+            minutes=30
+        if _SYNC_STOP.wait(minutes*60): break
+        cycle()
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "OliveConnect/1.0"
@@ -18,7 +43,10 @@ class Handler(BaseHTTPRequestHandler):
         return {k:v.value for k,v in jar.items()}
 
     def _respond(self,status,payload,content_type="application/json; charset=utf-8",extra=None):
-        if isinstance(payload,(dict,list)):
+        if isinstance(payload,api.XMLResponse):
+            content_type="application/xml; charset=utf-8"
+            data=str(payload).encode("utf-8")
+        elif isinstance(payload,(dict,list)):
             data=json.dumps(payload,ensure_ascii=False,default=str).encode("utf-8")
         elif isinstance(payload,str): data=payload.encode("utf-8")
         else: data=payload
@@ -108,6 +136,8 @@ def main():
     if config.DEMO_MODE:
         security.ensure_demo_user()
     httpd=ThreadingHTTPServer((config.HOST,config.PORT),Handler)
+    if config.AUTO_SYNC:
+        threading.Thread(target=_sync_periodically,name="oliveconnect-xml-sync",daemon=True).start()
     print(f"OliveConnect prêt sur http://{config.HOST}:{config.PORT}")
     try: httpd.serve_forever()
     except KeyboardInterrupt: pass

@@ -1,70 +1,50 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:simpleType name="positiveDecimal"><xs:restriction base="xs:decimal"><xs:minExclusive value="0"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="nonNegativeDecimal"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="maturityRatio"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/><xs:maxInclusive value="1"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="latitude"><xs:restriction base="xs:decimal"><xs:minInclusive value="-90"/><xs:maxInclusive value="90"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="longitude"><xs:restriction base="xs:decimal"><xs:minInclusive value="-180"/><xs:maxInclusive value="180"/></xs:restriction></xs:simpleType>
-  <xs:simpleType name="resourceState"><xs:restriction base="xs:string"><xs:enumeration value="available"/><xs:enumeration value="unavailable"/><xs:enumeration value="maintenance"/></xs:restriction></xs:simpleType>
-  <xs:element name="referenceData"><xs:complexType><xs:sequence>
-    <xs:element name="varieties" minOccurs="0"><xs:complexType><xs:sequence>
-      <xs:element name="variety" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-        <xs:attribute name="name" type="xs:string" use="required"/>
-        <xs:attribute name="optimalMaturity" type="maturityRatio" use="required"/>
-      </xs:complexType></xs:element>
-    </xs:sequence></xs:complexType></xs:element>
-    <xs:element name="orchards" minOccurs="0"><xs:complexType><xs:sequence>
-      <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence>
-        <xs:element name="plots" minOccurs="0"><xs:complexType><xs:sequence>
-          <xs:element name="plot" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-            <xs:sequence><xs:element name="boundary" minOccurs="0"><xs:complexType><xs:sequence>
-              <xs:element name="point" minOccurs="3" maxOccurs="200"><xs:complexType>
-                <xs:attribute name="latitude" type="latitude" use="required"/>
-                <xs:attribute name="longitude" type="longitude" use="required"/>
-              </xs:complexType></xs:element>
-            </xs:sequence></xs:complexType></xs:element></xs:sequence>
-            <xs:attribute name="number" type="xs:string" use="required"/>
-            <xs:attribute name="areaHa" type="positiveDecimal" use="required"/>
-            <xs:attribute name="variety" type="xs:string" use="required"/>
-            <xs:attribute name="treeCount" type="xs:nonNegativeInteger"/>
-          </xs:complexType></xs:element>
-        </xs:sequence></xs:complexType></xs:element>
+  <xs:include schemaLocation="common.xsd" /><xs:element name="referenceData" type="ReferentielType"><xs:unique name="varietesUniques"><xs:selector xpath="varieties/variety" /><xs:field xpath="@name" /></xs:unique><xs:unique name="codesRessourceUniques"><xs:selector xpath="resources/*" /><xs:field xpath="@code" /></xs:unique><xs:unique name="vergerUniqueParProprietaire"><xs:selector xpath="orchards/orchard" /><xs:field xpath="@ownerEmail" /><xs:field xpath="@name" /></xs:unique></xs:element>
+<xs:complexType name="ReferentielType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+    <xs:element name="varieties" minOccurs="0" type="VarietiesType" />
+    <xs:element name="orchards" minOccurs="0" type="OrchardsType" />
+    <xs:element name="resources" minOccurs="0" type="ResourcesType" />
+    <xs:element name="mills" minOccurs="0" type="MillsType" />
+  </xs:sequence><xs:attribute name="generatedAt" type="xs:dateTime" /></xs:complexType><xs:complexType name="VarietiesType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+      <xs:element name="variety" minOccurs="0" maxOccurs="unbounded" type="VarieteType" />
+    </xs:sequence></xs:complexType><xs:complexType name="OrchardsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+      <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded" type="VergerType"><xs:unique name="parcellesUniquesParVerger"><xs:selector xpath="plots/plot" /><xs:field xpath="@number" /></xs:unique></xs:element>
+    </xs:sequence></xs:complexType><xs:complexType name="ResourcesType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+      <xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="worker" type="OuvrierType" /><xs:element name="tractor" type="TracteurType" /><xs:element name="bin" type="BenneType" /><xs:element name="equipment" type="EquipementType" /></xs:choice></xs:sequence></xs:complexType><xs:complexType name="MillsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+      <xs:element name="mill" minOccurs="0" maxOccurs="unbounded" type="PressoirType" />
+    </xs:sequence></xs:complexType><xs:complexType name="VarieteType">
+        <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="name" type="nomType" use="required" />
+        <xs:attribute name="optimalMaturity" type="ratio01" use="required" />
+      </xs:complexType><xs:complexType name="VergerType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+        <xs:element name="plots" minOccurs="0" type="PlotsType" />
       </xs:sequence>
-        <xs:attribute name="id" type="xs:string"/>
-        <xs:attribute name="name" type="xs:string" use="required"/>
-        <xs:attribute name="ownerEmail" type="xs:string" use="required"/>
-        <xs:attribute name="latitude" type="xs:decimal" use="required"/>
-        <xs:attribute name="longitude" type="xs:decimal" use="required"/>
-        <xs:attribute name="areaHa" type="positiveDecimal" use="required"/>
-        <xs:attribute name="variety" type="xs:string" use="required"/>
-        <xs:attribute name="treeCount" type="xs:nonNegativeInteger"/>
-        <xs:attribute name="status" type="xs:string"/>
-        <xs:attribute name="publiclyVisible" type="xs:boolean"/>
-      </xs:complexType></xs:element>
-    </xs:sequence></xs:complexType></xs:element>
-    <xs:element name="resources" minOccurs="0"><xs:complexType><xs:sequence>
-      <xs:element name="resource" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-        <xs:attribute name="kind" use="required"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="worker"/><xs:enumeration value="tractor"/><xs:enumeration value="bin"/><xs:enumeration value="equipment"/></xs:restriction></xs:simpleType></xs:attribute>
-        <xs:attribute name="code" type="xs:string" use="required"/>
-        <xs:attribute name="name" type="xs:string" use="required"/>
-        <xs:attribute name="capacityKg" type="nonNegativeDecimal"/>
-        <xs:attribute name="quantity" type="xs:positiveInteger"/>
-        <xs:attribute name="specialty" type="xs:string"/>
-        <xs:attribute name="plate" type="xs:string"/>
-        <xs:attribute name="state" type="resourceState"/>
-        <xs:attribute name="active" type="xs:boolean"/>
-        <xs:attribute name="availabilityStart" type="xs:date"/>
-        <xs:attribute name="availabilityEnd" type="xs:date"/>
-        <xs:attribute name="notes" type="xs:string"/>
-      </xs:complexType></xs:element>
-    </xs:sequence></xs:complexType></xs:element>
-    <xs:element name="mills" minOccurs="0"><xs:complexType><xs:sequence>
-      <xs:element name="mill" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-        <xs:attribute name="name" type="xs:string" use="required"/>
-        <xs:attribute name="capacityKg" type="nonNegativeDecimal" use="required"/>
-        <xs:attribute name="periodStart" type="xs:date" use="required"/>
-        <xs:attribute name="periodEnd" type="xs:date" use="required"/>
-      </xs:complexType></xs:element>
-    </xs:sequence></xs:complexType></xs:element>
-  </xs:sequence><xs:attribute name="generatedAt" type="xs:dateTime"/></xs:complexType></xs:element>
-</xs:schema>
+        <xs:attribute name="id" type="xs:positiveInteger" />
+        <xs:attribute name="name" type="nomType" use="required" />
+        <xs:attribute name="ownerEmail" type="emailType" use="required" />
+        <xs:attribute name="latitude" type="latitudeType" use="required" />
+        <xs:attribute name="longitude" type="longitudeType" use="required" />
+        <xs:attribute name="areaHa" type="positiveDecimal" use="required" />
+        <xs:attribute name="variety" type="nomType" use="required" />
+        <xs:attribute name="treeCount" type="xs:nonNegativeInteger" />
+        <xs:attribute name="status" type="StatutVergerEnum" />
+        <xs:attribute name="publiclyVisible" type="xs:boolean" />
+      </xs:complexType><xs:complexType name="PlotsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+          <xs:element name="plot" minOccurs="0" maxOccurs="unbounded" type="ParcelleType" />
+        </xs:sequence></xs:complexType><xs:complexType name="ParcelleType">
+            <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence><xs:element name="boundary" minOccurs="0" type="ContourType" /></xs:sequence>
+            <xs:attribute name="number" type="nomType" use="required" />
+            <xs:attribute name="areaHa" type="positiveDecimal" use="required" />
+            <xs:attribute name="variety" type="nomType" use="required" />
+            <xs:attribute name="treeCount" type="xs:nonNegativeInteger" />
+          </xs:complexType><xs:complexType name="ContourType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+              <xs:element name="point" minOccurs="3" maxOccurs="200" type="PointGPSType" />
+            </xs:sequence></xs:complexType><xs:complexType name="PointGPSType">
+                <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="latitude" type="latitudeType" use="required" />
+                <xs:attribute name="longitude" type="longitudeType" use="required" />
+              </xs:complexType><xs:complexType name="PressoirType">
+        <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="name" type="nomType" use="required" />
+        <xs:attribute name="capacityKg" type="nonNegativeDecimal" use="required" />
+        <xs:attribute name="periodStart" type="xs:date" use="required" />
+        <xs:attribute name="periodEnd" type="xs:date" use="required" />
+      </xs:complexType><xs:complexType name="RessourceType" abstract="true"><xs:attribute name="code" type="codeType" use="required" /><xs:attribute name="name" type="nomType" use="required" /><xs:attribute name="quantity" type="xs:positiveInteger" default="1" /><xs:attribute name="state" type="EtatRessourceEnum" default="available" /><xs:attribute name="active" type="xs:boolean" default="true" /><xs:attribute name="availabilityStart" type="xs:date" /><xs:attribute name="availabilityEnd" type="xs:date" /><xs:attribute name="notes" type="xs:string" /></xs:complexType><xs:complexType name="OuvrierType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="specialty" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="TracteurType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="plate" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="BenneType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="capacityKg" type="positiveDecimal" use="required" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="EquipementType"><xs:complexContent><xs:extension base="RessourceType" /></xs:complexContent></xs:complexType></xs:schema>

@@ -1,0 +1,128 @@
+"""Objets simples du modèle UML utilisés pour les échanges XML.
+
+Les éléments XML imbriqués sont conservés dans l'ordre du document. Cette forme
+générique rend la lecture et l'écriture faciles à expliquer et évite de perdre
+des champs d'échange lorsqu'un document contient une extension connue du XSD.
+"""
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from xml.etree import ElementTree as ET
+
+
+def _convert(value):
+    """Convertit les valeurs XML usuelles vers des types Python explicites."""
+    if value in ("true", "false"):
+        return value == "true"
+    if len(value) == 10 and value[4:5] == "-" and value[7:8] == "-":
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    if "T" in value:
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _xml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return str(value)
+
+
+@dataclass
+class XMLObject:
+    tag: str = ""
+    attributes: dict = field(default_factory=dict)
+    children: list = field(default_factory=list)
+    text: str | None = None
+
+    def to_xml(self):
+        element = ET.Element(self.tag, {k: _xml_value(v) for k, v in self.attributes.items() if v is not None})
+        if self.text is not None:
+            element.text = str(self.text)
+        for child in self.children:
+            element.append(child.to_xml())
+        return element
+
+    @classmethod
+    def from_xml(cls, element):
+        target = cls
+        if cls in (XMLObject, Ressource):
+            target = RESOURCE_TYPES.get(element.tag, XMLObject)
+        children = [XMLObject.from_xml(child) for child in list(element)]
+        text = element.text
+        if text is not None and not text.strip():
+            text = None  # Ignore indentation-only text so formatting doesn't change object equality.
+        return target(element.tag, {k: _convert(v) for k, v in element.attrib.items()}, children, text)
+
+    def to_dict(self):
+        return {"tag": self.tag, **self.attributes,
+                "children": [child.to_dict() for child in self.children], "text": self.text}
+
+
+@dataclass
+class Utilisateur(XMLObject): pass
+@dataclass
+class Variete(XMLObject): pass
+@dataclass
+class Parcelle(XMLObject): pass
+@dataclass
+class Verger(XMLObject): pass
+@dataclass
+class Ressource(XMLObject): pass
+@dataclass
+class Ouvrier(Ressource): pass
+@dataclass
+class Tracteur(Ressource): pass
+@dataclass
+class Benne(Ressource): pass
+@dataclass
+class Equipement(Ressource): pass
+@dataclass
+class Pressoir(XMLObject): pass
+@dataclass
+class Recolte(XMLObject): pass
+@dataclass
+class Alerte(XMLObject): pass
+@dataclass
+class Affectation(XMLObject): pass
+@dataclass
+class Tournee(XMLObject): pass
+@dataclass
+class MesureMeteo(XMLObject): pass
+@dataclass
+class MesureMaturite(XMLObject): pass
+@dataclass
+class Livraison(XMLObject): pass
+@dataclass
+class BilanCampagne(XMLObject): pass
+@dataclass
+class PlanTournees(XMLObject): pass
+@dataclass
+class Referentiel(XMLObject): pass
+@dataclass
+class FluxMeteo(XMLObject): pass
+@dataclass
+class FluxMaturite(XMLObject): pass
+@dataclass
+class FluxCapacite(XMLObject): pass
+
+
+RESOURCE_TYPES = {"worker": Ouvrier, "tractor": Tracteur, "bin": Benne, "equipment": Equipement}
+ROOT_TYPES = {
+    "references": Referentiel, "weather": FluxMeteo, "maturity": FluxMaturite,
+    "capacity": FluxCapacite, "harvest": Recolte, "alert": Alerte,
+    "report": BilanCampagne, "tour": PlanTournees,
+}

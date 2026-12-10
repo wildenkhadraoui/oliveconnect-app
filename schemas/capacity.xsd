@@ -1,11 +1,11 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:element name="capacityData"><xs:complexType><xs:sequence>
-    <xs:element name="capacity" minOccurs="1" maxOccurs="unbounded"><xs:complexType>
-      <xs:attribute name="mill" type="xs:string" use="required"/>
-      <xs:attribute name="capacityKg" type="xs:nonNegativeInteger" use="required"/>
-      <xs:attribute name="periodStart" type="xs:date" use="required"/>
-      <xs:attribute name="periodEnd" type="xs:date" use="required"/>
-    </xs:complexType></xs:element>
-  </xs:sequence></xs:complexType></xs:element>
-</xs:schema>
+  <xs:include schemaLocation="common.xsd" /><xs:element name="capacityData" type="FluxCapaciteType" />
+<xs:complexType name="FluxCapaciteType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
+    <xs:element name="capacity" minOccurs="1" maxOccurs="unbounded" type="CapacitePressoirType" />
+  </xs:sequence></xs:complexType><xs:complexType name="CapacitePressoirType">
+      <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="mill" type="xs:string" use="required" />
+      <xs:attribute name="capacityKg" type="xs:nonNegativeInteger" use="required" />
+      <xs:attribute name="periodStart" type="xs:date" use="required" />
+      <xs:attribute name="periodEnd" type="xs:date" use="required" />
+    </xs:complexType></xs:schema>

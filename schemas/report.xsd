@@ -1,20 +1,19 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:simpleType name="nonNegativeDecimal"><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/></xs:restriction></xs:simpleType>
-  <xs:element name="campaignReport"><xs:complexType><xs:sequence>
-    <xs:element name="orchardCount" type="xs:nonNegativeInteger"/>
-    <xs:element name="harvestCount" type="xs:nonNegativeInteger"/>
-    <xs:element name="completedHarvestCount" type="xs:nonNegativeInteger"/>
-    <xs:element name="alertCount" type="xs:nonNegativeInteger"/>
-    <xs:element name="tourCount" type="xs:nonNegativeInteger"/>
-    <xs:element name="deliveredKg" type="xs:decimal"/>
-    <xs:element name="yieldKgPerHa" type="nonNegativeDecimal" minOccurs="0"/>
-    <xs:element name="averageTourDurationHours" type="nonNegativeDecimal" minOccurs="0"/>
-    <xs:element name="binFillPercent" type="nonNegativeDecimal" minOccurs="0"/>
+  <xs:include schemaLocation="common.xsd" /><xs:element name="campaignReport" type="BilanCampagneType" />
+<xs:complexType name="BilanCampagneType"><xs:annotation><xs:documentation>Classe UML représentée par ce type nommé.</xs:documentation></xs:annotation><xs:sequence>
+    <xs:element name="orchardCount" type="xs:nonNegativeInteger" />
+    <xs:element name="harvestCount" type="xs:nonNegativeInteger" />
+    <xs:element name="completedHarvestCount" type="xs:nonNegativeInteger" />
+    <xs:element name="alertCount" type="xs:nonNegativeInteger" />
+    <xs:element name="tourCount" type="xs:nonNegativeInteger" />
+    <xs:element name="deliveredKg" type="xs:decimal" />
+    <xs:element name="yieldKgPerHa" type="nonNegativeDecimal" minOccurs="0" />
+    <xs:element name="averageTourDurationHours" type="nonNegativeDecimal" minOccurs="0" />
+    <xs:element name="binFillPercent" type="nonNegativeDecimal" minOccurs="0" />
   </xs:sequence>
-  <xs:attribute name="generatedAt" type="xs:dateTime" use="optional"/>
-  <xs:attribute name="periodStart" type="xs:date" use="optional"/>
-  <xs:attribute name="periodEnd" type="xs:date" use="optional"/>
-  <xs:attribute name="period" use="optional"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="month"/><xs:enumeration value="season"/><xs:enumeration value="all"/></xs:restriction></xs:simpleType></xs:attribute>
-  </xs:complexType></xs:element>
-</xs:schema>
+  <xs:attribute name="generatedAt" type="xs:dateTime" use="optional" />
+  <xs:attribute name="periodStart" type="xs:date" use="optional" />
+  <xs:attribute name="periodEnd" type="xs:date" use="optional" />
+  <xs:attribute name="period" type="PeriodeBilanEnum" />
+  </xs:complexType></xs:schema>

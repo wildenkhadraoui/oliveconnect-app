@@ -233,7 +233,7 @@ class WorkflowTests(unittest.TestCase):
         exported = self.call("POST", "/api/xml/export/resources", {}, self.users["logistics_manager"])
         self.assertEqual(exported["filename"], "references-export.xml")
         root = xml_service.validate_xml("references", exported["xml"])
-        self.assertEqual(root.find("./resources/resource").get("code"), "BIN-XSD-01")
+        self.assertEqual(root.find("./resources/bin").get("code"), "BIN-XSD-01")
         self.assertEqual(root.find("./mills/mill").get("name"), "Pressoir XML")
         imported = self.call("POST", "/api/xml/import", {
             "kind": "references", "xml": exported["xml"], "filename": exported["filename"]
@@ -242,6 +242,63 @@ class WorkflowTests(unittest.TestCase):
         with database.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM resources WHERE code='BIN-XSD-01'").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM mill_capacities WHERE mill_name='Pressoir XML'").fetchone()[0], 1)
+
+    def test_tour_xml_export_and_import_with_composed_assignments(self):
+        orchard = self.add_orchard("farmer", "XML Tour Orchard")
+        with database.connect() as db:
+            harvest_id = db.execute("INSERT INTO harvest_requests(orchard_id,owner_id,harvest_type,desired_date,estimated_kg,status) VALUES(?,?,'planned',? ,650,'scheduled')",
+                                    (orchard["id"], self.users["farmer"]["id"], (date.today()+timedelta(days=2)).isoformat())).lastrowid
+            resource_id = db.execute("INSERT INTO resources(kind,code,name,capacity_kg,quantity) VALUES('bin','BIN-TOUR-01','Benne XML',1000,1)").lastrowid
+            tour_id = db.execute("INSERT INTO tours(scheduled_date,manager_id,status) VALUES(?,?,'planned')",
+                                 ((date.today()+timedelta(days=2)).isoformat(),self.users["admin"]["id"])).lastrowid
+            db.execute("INSERT INTO tour_harvests(tour_id,harvest_id) VALUES(?,?)",(tour_id,harvest_id))
+            db.execute("INSERT INTO assignments(tour_id,resource_id,quantity) VALUES(?,?,1)",(tour_id,resource_id))
+            db.execute("INSERT INTO tours(scheduled_date,manager_id,status,notes) VALUES(?,?,'planned','sans affectation')",
+                       ((date.today()+timedelta(days=3)).isoformat(),self.users["admin"]["id"]))
+        exported=self.call("POST","/api/xml/export/tours",{},self.users["admin"])
+        self.assertIn("1 tournée(s) sans affectation non exportée(s)",exported["message"])
+        root=xml_service.validate_xml("tour",exported["xml"])
+        self.assertEqual(root.find("./tours/tour/assignment").get("resourceRef"),"BIN-TOUR-01")
+        imported=self.call("POST","/api/xml/import",{"kind":"tour","xml":exported["xml"]},self.users["admin"])
+        self.assertEqual(imported["imported"],1)
+
+    def test_harvest_and_alert_xml_import_verify_orchard_and_upsert(self):
+        orchard=self.add_orchard("farmer","XML import orchard")
+        harvest_xml=f'<harvest id="501" orchardRef="{orchard["id"]}" type="planned" status="pending_review" desiredDate="{(date.today()+timedelta(days=4)).isoformat()}" estimatedKg="500" createdAt="2026-12-10T08:00:00Z"/>'
+        imported=self.call("POST","/api/xml/import",{"kind":"harvest","xml":harvest_xml},self.users["admin"])
+        self.assertEqual(imported["imported"],1)
+        changed=harvest_xml.replace('status="pending_review"','status="approved"')
+        self.call("POST","/api/xml/import",{"kind":"harvest","xml":changed},self.users["admin"])
+        alert_xml=f'<orchardAlert id="601" orchardRef="{orchard["id"]}" type="ravageurs" status="new" description="Alerte XML" latitude="34.73" longitude="10.76" createdAt="2026-12-10T08:00:00Z"/>'
+        self.call("POST","/api/xml/import",{"kind":"alert","xml":alert_xml},self.users["admin"])
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM harvest_requests WHERE id=501").fetchone()[0],"approved")
+            self.assertEqual(db.execute("SELECT description FROM alerts WHERE id=601").fetchone()[0],"Alerte XML")
+        with self.assertRaises(api.APIError) as missing:
+            self.call("POST","/api/xml/import",{"kind":"harvest","xml":harvest_xml.replace(f'orchardRef="{orchard["id"]}"','orchardRef="999"')},self.users["admin"])
+        self.assertEqual(missing.exception.status,400)
+
+    def test_simulated_external_xml_and_synchronization_are_logged(self):
+        self.add_orchard("farmer","External XML orchard")
+        external=self.call("GET","/api/external/weather",user=self.users["admin"])
+        self.assertIsInstance(external,api.XMLResponse)
+        xml_service.validate_xml("weather",str(external))
+        synced=self.call("POST","/api/xml/sync/weather",{},self.users["admin"])
+        self.assertEqual((synced["kind"],synced["imported"]),("weather",1))
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM weather_measurements WHERE source='xml'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM xml_exchanges WHERE direction='sync' AND kind='weather'").fetchone()[0],1)
+
+    def test_xml_consistency_endpoint_round_trips_current_domain_data(self):
+        orchard=self.add_orchard("farmer","Consistency orchard")
+        with database.connect() as db:
+            db.execute("INSERT INTO harvest_requests(orchard_id,owner_id,harvest_type,desired_date,estimated_kg,status) VALUES(?,?,'planned',? ,500,'pending_review')",
+                       (orchard["id"],self.users["farmer"]["id"],(date.today()+timedelta(days=4)).isoformat()))
+            db.execute("INSERT INTO alerts(orchard_id,owner_id,alert_type,description,latitude,longitude) VALUES(?,?,'ravageurs','Test XML',34.73,10.76)",(orchard["id"],self.users["farmer"]["id"]))
+        result=self.call("GET","/api/xml/consistency",user=self.users["admin"])
+        self.assertEqual({row["kind"] for row in result},{"references","tour","report","harvest","alert"})
+        self.assertTrue(next(row for row in result if row["kind"]=="harvest")["identiques"])
+        self.assertTrue(next(row for row in result if row["kind"]=="alert")["identiques"])
 
     def test_admin_can_change_account_role_and_disable_access(self):
         target = self.users["team_lead"]

@@ -144,6 +144,9 @@
     if(act==='read-notification'){markRead(btn);return}
     if(act==='receive'){receiveDelivery(btn);return}
     if(act==='xml-export'){exportXml($('#performance-period')?.value||btn.dataset.period||'season');return}
+    if(act==='tour-xml-export'){exportToursXml();return}
+    if(act==='external-xml-sync'){syncExternalXml(btn.dataset.kind);return}
+    if(act==='xml-consistency'){checkXmlConsistency();return}
     if(act==='chat-send'){sendChat();return}
     if(act==='chat-clear'){S.chat=[];S.chatId='';localStorage.removeItem('oc-chat-id');render();return}
   });
@@ -155,7 +158,7 @@
       if(lon&&option?.dataset.longitude)lon.value=option.dataset.longitude;
     }
     if(e.target.id==='performance-period'&&S.route==='dashboard'){loadPerformancePanel(e.target.value);return}
-    if(e.target.name==='kind' && S.route==='xml'){const op=e.target.form?.querySelector('[name=xml_operation]');if(!op)return;const allowed=['references','weather','maturity','capacity'].includes(e.target.value);const option=op.querySelector('option[value=import]');if(option)option.disabled=!allowed;if(!allowed&&op.value==='import')op.value='validate'}
+    if(e.target.name==='kind' && S.route==='xml'){const op=e.target.form?.querySelector('[name=xml_operation]');if(!op)return;const allowed=['references','weather','maturity','capacity','harvest','alert','tour'].includes(e.target.value);const option=op.querySelector('option[value=import]');if(option)option.disabled=!allowed;if(!allowed&&op.value==='import')op.value='validate'}
   });
   document.addEventListener('submit',async e=>{
     const f=e.target.closest('form');if(!f)return;e.preventDefault();
@@ -370,9 +373,10 @@
   async function xmlView() {
     const logs=S.user.role==='admin'?await get('/api/xml/logs'):[];
     const logRows=logs.map(x=>tr([esc(x.direction),esc(x.kind),esc(x.filename||'—'),badge(x.status),esc(x.message||'—'),frdate(x.created_at?.slice(0,10)),x.can_retry?'<button class="text-link" data-action="xml-retry" data-id="'+esc(x.id)+'">Relancer</button>':'—']));
-    const schemaOptions=[['references','Référentiels'],['weather','Météo'],['maturity','Maturité'],['capacity','Capacité'],['harvest','Récolte'],['alert','Alerte']];
-    const tools='<div class="xml-grid"><form class="panel-form xml-form"><h3>Valider ou importer un XML</h3><div class="form-grid">'+select('Type de document','kind',schemaOptions)+(S.user.role==='admin'?select('Opération','xml_operation',[['validate','Valider avec le XSD'],['import','Valider et importer']]):'<input type="hidden" name="xml_operation" value="validate">')+'<label class="wide">Fichier XML<input type="file" name="xml_file" accept=".xml,text/xml,application/xml" required></label></div><div class="form-actions"><button class="btn primary" type="submit">Traiter le fichier</button></div><p class="muted">Le contenu doit respecter le schéma XSD associé au type sélectionné.</p></form><article class="panel xml-export"><div class="eyebrow">RAPPORT DE SAISON</div><h3>Exporter un rapport XML</h3><p>Générez un récapitulatif XML des récoltes, des quantités et des tournées.</p><button class="btn" data-action="xml-export">Générer l’export</button><pre id="xml-result" class="xml-result" hidden></pre></article></div>';
-    return section('Échanges XML','Importez des données validées par schéma ou exportez un rapport de campagne.',tools+(S.user.role==='admin'?'<div class="content-gap panel"><h2>Journal des échanges</h2>'+table(['Sens','Type','Fichier','État','Message','Date','Action'],logRows)+'</div>':''));
+    const schemaOptions=[['references','Référentiels'],['weather','Météo'],['maturity','Maturité'],['capacity','Capacité'],['harvest','Récolte'],['alert','Alerte'],['tour','Plan de tournées']];
+    const tools='<div class="xml-grid"><form class="panel-form xml-form"><h3>Valider ou importer un XML</h3><div class="form-grid">'+select('Type de document','kind',schemaOptions)+(S.user.role==='admin'?select('Opération','xml_operation',[['validate','Valider avec le XSD'],['import','Valider et importer']]):'<input type="hidden" name="xml_operation" value="validate">')+'<label class="wide">Fichier XML<input type="file" name="xml_file" accept=".xml,text/xml,application/xml" required></label></div><div class="form-actions"><button class="btn primary" type="submit">Traiter le fichier</button></div><p class="muted">Le contenu doit respecter le schéma XSD associé au type sélectionné.</p></form><article class="panel xml-export"><div class="eyebrow">RAPPORTS XML</div><h3>Exporter les données</h3><p>Générez le récapitulatif de campagne ou synchronisez les tournées entre les modules.</p><div class="form-actions"><button class="btn" data-action="xml-export">Générer le bilan XML</button><button class="btn" data-action="tour-xml-export">Exporter les tournées XML (XSD)</button></div><pre id="xml-result" class="xml-result" hidden></pre></article></div>';
+    const syncPanel=S.user.role==='admin'?'<section class="content-gap panel"><div class="eyebrow">INTEROPÉRABILITÉ XML</div><h2>Systèmes externes simulés</h2><p>Dernière synchronisation : '+esc(frdate(logs.find(x=>x.direction==='sync')?.created_at?.slice(0,10)||'' )||'Aucune')+'</p><div class="form-actions"><button class="btn" data-action="external-xml-sync" data-kind="weather">Synchroniser la station météo</button><button class="btn" data-action="external-xml-sync" data-kind="maturity">Synchroniser les capteurs de maturité</button><button class="btn" data-action="external-xml-sync" data-kind="capacity">Synchroniser le pressoir</button><button class="btn" data-action="xml-consistency">Vérifier la cohérence BD ↔ objets ↔ XML</button><a class="text-link" href="/api/external/weather" target="_blank" rel="noopener">Voir météo</a><a class="text-link" href="/api/external/maturity" target="_blank" rel="noopener">Voir maturité</a><a class="text-link" href="/api/external/mill-capacity" target="_blank" rel="noopener">Voir capacité</a></div><pre id="external-xml-result" class="xml-result" hidden></pre><pre id="xml-consistency-result" class="xml-result" hidden></pre></section>':'';
+    return section('Échanges XML','Importez des données validées par schéma ou exportez un rapport de campagne.',tools+syncPanel+(S.user.role==='admin'?'<div class="content-gap panel"><h2>Journal des échanges</h2>'+table(['Sens','Type','Fichier','État','Message','Date','Action'],logRows)+'</div>':''));
   }
   async function helpView() {
     const visitorGuides='<details open><summary>Que puis-je faire sans compte ?</summary><p>Vous pouvez consulter les informations de la coopérative et la carte des vergers publics, ou poser une question à l’aide en ligne.</p></details><details><summary>Comment créer un compte ?</summary><p>Depuis « Inscription », saisissez vos coordonnées et choisissez un rôle : agriculteur, responsable de collecte, chef d’équipe de récolte, responsable logistique ou responsable du pressoir. La demande reste inactive et en attente jusqu’à l’approbation de l’administrateur. Le rôle administrateur est attribué uniquement par un administrateur.</p></details><details><summary>Comment me connecter après validation ?</summary><p>Après l’approbation, utilisez « Se connecter » avec l’adresse e-mail et le mot de passe communiqués par l’administrateur. Votre espace correspondra au rôle validé.</p></details>';
@@ -710,6 +714,24 @@
       const blob=new Blob([r.xml],{type:'application/xml;charset=utf-8'}), url=URL.createObjectURL(blob), a=document.createElement('a');
       a.href=url;a.download=r.filename;a.click();URL.revokeObjectURL(url);toast('Rapport XML généré et téléchargé.');
     }catch(e){notifyError(e)}
+  }
+  async function exportToursXml() {
+    try {
+      const r=await post('/api/xml/export/tours',{}),pre=$('#xml-result');
+      pre.hidden=false;pre.textContent=r.message+'\n\n'+r.xml;
+      const blob=new Blob([r.xml],{type:'application/xml;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download=r.filename;a.click();URL.revokeObjectURL(url);toast(r.message);
+    }catch(e){notifyError(e)}
+  }
+  async function syncExternalXml(kind) {
+    const endpoint={weather:'weather',maturity:'maturity',capacity:'mill-capacity'}[kind];
+    if(!endpoint){toast('Type de synchronisation inconnu.',true);return}
+    try{const result=await post('/api/xml/sync/'+endpoint,{}),box=$('#external-xml-result');box.hidden=false;box.textContent=result.imported+' élément(s) importé(s).\n\n'+result.xml;toast('Synchronisation XML terminée : '+result.imported+' élément(s).')}
+    catch(error){notifyError(error)}
+  }
+  async function checkXmlConsistency() {
+    try{const rows=await get('/api/xml/consistency'),box=$('#xml-consistency-result');box.hidden=false;box.textContent=rows.map(x=>x.kind+': '+(x.valide?'XSD valide':'XSD invalide')+' · '+(x.identiques?'objets identiques':'différence')+' · '+x.objets+' objet(s) · '+x.message).join('\n');toast('Contrôle de cohérence terminé.')}
+    catch(error){notifyError(error)}
   }
   async function openUserEditor(btn){
     try{

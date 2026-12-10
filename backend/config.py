@@ -29,3 +29,4 @@ if DEMO_MODE and HOST.lower() not in {"127.0.0.1", "localhost", "::1"}:
     raise RuntimeError("DEMO_MODE is available only when HOST is bound to localhost.")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+AUTO_SYNC = os.environ.get("AUTO_SYNC", "1") != "0"

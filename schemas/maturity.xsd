@@ -1,11 +1,11 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:element name="maturityData"><xs:complexType><xs:sequence>
-    <xs:element name="measurement" minOccurs="1" maxOccurs="unbounded"><xs:complexType>
-      <xs:attribute name="orchard" type="xs:string"/>
-      <xs:attribute name="orchardRef" type="xs:positiveInteger"/>
-      <xs:attribute name="score" use="required"><xs:simpleType><xs:restriction base="xs:decimal"><xs:minInclusive value="0"/><xs:maxInclusive value="1"/></xs:restriction></xs:simpleType></xs:attribute>
-      <xs:attribute name="observedAt" type="xs:dateTime" use="required"/>
-    </xs:complexType></xs:element>
-  </xs:sequence></xs:complexType></xs:element>
-</xs:schema>
+  <xs:include schemaLocation="common.xsd" /><xs:element name="maturityData" type="FluxMaturiteType" />
+<xs:complexType name="FluxMaturiteType"><xs:annotation><xs:documentation>Classe UML représentée par ce type nommé.</xs:documentation></xs:annotation><xs:sequence>
+    <xs:element name="measurement" minOccurs="1" maxOccurs="unbounded" type="MesureMaturiteType" />
+  </xs:sequence></xs:complexType><xs:complexType name="MesureMaturiteType">
+      <xs:annotation><xs:documentation>Classe UML représentée par ce type nommé.</xs:documentation></xs:annotation><xs:attribute name="orchard" type="xs:string" />
+      <xs:attribute name="orchardRef" type="xs:positiveInteger" />
+      <xs:attribute name="score" type="ratio01" use="required" />
+      <xs:attribute name="observedAt" type="xs:dateTime" use="required" />
+    </xs:complexType></xs:schema>

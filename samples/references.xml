@@ -4,7 +4,7 @@
     <variety name="Chemlali" optimalMaturity="0.84"/>
   </varieties>
   <orchards>
-    <orchard id="EXT-1" name="Verger de démonstration" ownerEmail="farmer@example.test"
+    <orchard name="Verger de démonstration" ownerEmail="farmer@example.test"
       latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali"
       treeCount="120" publiclyVisible="true" status="available">
       <plots>
@@ -14,10 +14,10 @@
     </orchard>
   </orchards>
   <resources>
-    <resource kind="worker" code="WRK-01" name="Ouvrier démonstration" specialty="Récolte" quantity="1" state="available"/>
-    <resource kind="tractor" code="TR-01" name="Tracteur 01" plate="TN-1234" quantity="1" state="available"/>
-    <resource kind="bin" code="BIN-01" name="Benne 01" capacityKg="1000.5" quantity="1" state="available"/>
-    <resource kind="equipment" code="EQ-01" name="Filets de récolte" quantity="12" state="available" active="true"/>
+    <worker code="WRK-01" name="Ouvrier démonstration" specialty="Récolte" quantity="1" state="available"/>
+    <tractor code="TR-01" name="Tracteur 01" plate="TN-1234" quantity="1" state="available"/>
+    <bin code="BIN-01" name="Benne 01" capacityKg="1000.5" quantity="1" state="available"/>
+    <equipment code="EQ-01" name="Filets de récolte" quantity="12" state="available" active="true"/>
   </resources>
   <mills>
     <mill name="Pressoir central" capacityKg="24000.5" periodStart="2026-10-01" periodEnd="2027-03-31"/>

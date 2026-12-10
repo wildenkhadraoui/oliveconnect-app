@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Exemple de PlanTourneesType : composition des affectations de la classe UML Tournee. -->
+<tourPlan generatedAt="2026-12-10T08:00:00Z">
+  <orchards><orchard id="1" name="Verger Démo" ownerEmail="demo@example.test" latitude="34.62" longitude="10.29" areaHa="2" variety="Chemlali" status="available"/></orchards>
+  <harvests><harvest id="12" orchardRef="1" type="planned" status="scheduled" desiredDate="2026-12-15" estimatedKg="650" createdAt="2026-12-10T08:00:00Z"/></harvests>
+  <resources><worker code="WRK-01" name="Ouvrier démo"/><tractor code="TR-01" name="Tracteur démo"/><bin code="BIN-01" name="Benne démo" capacityKg="1000"/></resources>
+  <tours><tour id="5" scheduledDate="2026-12-15" status="planned"><harvestRef ref="12"/><assignment resourceRef="TR-01" quantity="1"/><assignment resourceRef="BIN-01" quantity="1"/></tour></tours>
+</tourPlan>

@@ -16,8 +16,8 @@ def _attrs(element):
               for key, value in element.attrib.items()}
     for key in ("id", "user_id", "owner_id", "orchard_id", "tour_id", "harvest_id", "bin_id",
                 "resource_id", "lead_user_id", "manager_id", "reviewed_by", "actor_id", "received_by",
-                "recorded_by", "received_by", "failed_attempts", "tree_count", "quantity",
-                "harvest_count", "plot_count"):
+                "recorded_by", "failed_attempts", "tree_count", "quantity",
+                "harvest_count", "plot_count", "retry_of", "entity_id"):
         if key in result:
             try: result[key] = int(result[key])
             except (TypeError, ValueError): pass
@@ -137,6 +137,25 @@ class BaseXIdentityStore:
             ET.SubElement(node, "payload").text = str(payload)
         with self._db() as db:
             return db.put_next_id("xml_exchanges", node)
+
+    def xml_exchange(self, exchange_id):
+        with self._db() as db:
+            node=db.get("xml_exchanges",int(exchange_id))
+            if node is None: return None
+            item=_attrs(node)
+            payload=node.findtext("payload")
+            item["payload"]=payload
+            return item
+
+    def xml_exchanges(self, limit=200):
+        with self._db() as db:
+            items=[]
+            for node in db.find("xml_exchanges"):
+                item=_attrs(node)
+                item["can_retry"]=item.get("direction")=="import" and item.get("status")!="success" and bool(node.findtext("payload"))
+                items.append(item)
+        items.sort(key=lambda item:(item.get("created_at", ""),item.get("id",0)),reverse=True)
+        return items[:max(1,min(int(limit),500))]
 
     def notifications_for_user(self, user_id, limit=100, retention_days=365):
         with self._db() as db:

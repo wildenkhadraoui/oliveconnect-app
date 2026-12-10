@@ -735,6 +735,42 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_xml_validation_logs_and_retry_lookup_use_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin=BaseXIdentityStore().create_user(name="Admin",email="admin@example.test",
+                password_hash="h",salt="s",role="admin")
+            actor={"id":admin["id"],"role":"admin"}
+            valid=(Path(__file__).resolve().parents[1]/"samples"/"references.xml").read_text(encoding="utf-8")
+            response=api.handle("POST","/api/xml/validate",{}, {"kind":"references","xml":valid,
+                "filename":"references.xml"},{},actor,"")
+            self.assertTrue(response["valid"])
+            with self.assertRaises(api.APIError) as invalid_validation:
+                api.handle("POST","/api/xml/validate",{}, {"kind":"references","xml":"<broken/>",
+                    "filename":"broken.xml"},{},actor,"")
+            self.assertEqual(invalid_validation.exception.status,422)
+            with self.assertRaises(api.APIError) as bad_import:
+                api.handle("POST","/api/xml/import",{}, {"kind":"references","xml":"<broken/>",
+                    "filename":"retry-me.xml"},{},actor,"")
+            self.assertEqual(bad_import.exception.status,422)
+            logs=api.handle("GET","/api/xml/logs",{},{},{},actor,"")
+            import_log=next(item for item in logs if item["direction"]=="import")
+            self.assertTrue(import_log["can_retry"])
+            validation_logs=[item for item in logs if item["direction"]=="validation"]
+            self.assertEqual(len(validation_logs),2)
+            self.assertTrue(all(not item["can_retry"] for item in validation_logs))
+            with self.assertRaises(api.APIError) as retried:
+                api.handle("POST",f"/api/xml/retry/{import_log['id']}",{},{},{},actor,"")
+            self.assertEqual(retried.exception.status,422)
+            newest=api.handle("GET","/api/xml/logs",{},{},{},actor,"")[0]
+            self.assertEqual(newest["retry_of"],import_log["id"])
+            with self.assertRaises(api.APIError) as missing:
+                api.handle("POST","/api/xml/retry/9999",{},{},{},actor,"")
+            self.assertEqual(missing.exception.status,404)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

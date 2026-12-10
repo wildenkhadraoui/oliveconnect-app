@@ -76,6 +76,10 @@ def record_generated_xml(db,user,kind,filename,root):
                (kind,filename,user["id"] if user else None))
     return xml
 def log_xml_import_failure(kind,filename,message,user,payload,retry_of=None):
+    if config.STORAGE_BACKEND == "basex":
+        BaseXIdentityStore().log_xml_exchange(direction="import",kind=kind,filename=filename,
+            status="rejected",message=message[:1000],actor_id=user["id"],payload=payload,retry_of=retry_of)
+        return
     with database.connect() as db:
         db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload,retry_of) VALUES('import',?,?,'rejected',?,?,?,?)",
                    (kind,filename,message[:1000],user["id"],payload,retry_of))
@@ -1207,10 +1211,18 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"admin","collection_manager"); kind=txt(body,"kind",limit=40); xml=txt(body,"xml",limit=2_000_000)
         try:
             objet=xml_service.deserialiser(kind,xml); root=objet.to_xml()
-            with database.connect() as db: db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Conforme au XSD.',?)",(kind,body.get("filename",""),user["id"]))
+            if config.STORAGE_BACKEND == "basex":
+                BaseXIdentityStore().log_xml_exchange(direction="validation",kind=kind,filename=body.get("filename",""),
+                    status="success",message="Conforme au XSD.",actor_id=user["id"],payload=xml)
+            else:
+                with database.connect() as db: db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Conforme au XSD.',?)",(kind,body.get("filename",""),user["id"]))
             return {"valid":True,"root":root.tag}
         except ValueError as e:
-            with database.connect() as db: db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?,'rejected',?,?)",(kind,body.get("filename",""),str(e)[:1000],user["id"]))
+            if config.STORAGE_BACKEND == "basex":
+                BaseXIdentityStore().log_xml_exchange(direction="validation",kind=kind,filename=body.get("filename",""),
+                    status="rejected",message=str(e)[:1000],actor_id=user["id"],payload=xml)
+            else:
+                with database.connect() as db: db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?,'rejected',?,?)",(kind,body.get("filename",""),str(e)[:1000],user["id"]))
             raise APIError(422,str(e))
     if path=="/api/xml/import" and method=="POST":
         need(user,"admin"); kind=txt(body,"kind",limit=40); xml=txt(body,"xml",limit=2_000_000)
@@ -1497,6 +1509,14 @@ def handle(method,path,query,body,headers,user,token):
         return results
     if len(p)==4 and p[1]=="xml" and p[2]=="retry" and method=="POST":
         need(user,"admin"); exchange_id=int(p[3])
+        if config.STORAGE_BACKEND == "basex":
+            exchange=BaseXIdentityStore().xml_exchange(exchange_id)
+            if not exchange: raise APIError(404,"Échange XML introuvable.")
+            if exchange.get("direction")!="import" or exchange.get("status")=="success" or not exchange.get("payload"):
+                raise APIError(409,"Cet échange ne peut pas être relancé.")
+            retry_body={"kind":exchange["kind"],"filename":exchange.get("filename", ""),
+                "xml":exchange["payload"],"_retry_of":exchange["id"]}
+            return handle("POST","/api/xml/import",query,retry_body,headers,user,token)
         with database.connect() as db:
             x=db.execute("SELECT id,direction,kind,filename,status,payload FROM xml_exchanges WHERE id=?",(exchange_id,)).fetchone()
             if not x: raise APIError(404,"Échange XML introuvable.")
@@ -1506,6 +1526,7 @@ def handle(method,path,query,body,headers,user,token):
         return handle("POST","/api/xml/import",query,retry_body,headers,user,token)
     if path=="/api/xml/logs" and method=="GET":
         need(user,"admin")
+        if config.STORAGE_BACKEND == "basex": return BaseXIdentityStore().xml_exchanges(200)
         with database.connect() as db:
             result=rows(db.execute("SELECT id,direction,kind,filename,status,message,actor_id,retry_of,created_at,(payload IS NOT NULL) can_retry FROM xml_exchanges ORDER BY created_at DESC,id DESC LIMIT 200").fetchall())
             return result

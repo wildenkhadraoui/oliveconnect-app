@@ -1,6 +1,8 @@
 """Lectures BaseX qui assemblent les documents XML en vues métier de l'API."""
 from .basex_db import BaseXDB
 from .basex_identity import _attrs
+from datetime import datetime
+from xml.etree import ElementTree as ET
 
 
 class BaseXDomainStore:
@@ -19,6 +21,46 @@ class BaseXDomainStore:
     def orchards_owned_by(self, user_id):
         with self._db() as db:
             return [self._orchard(node) for node in db.find("orchards", ownerId=int(user_id))]
+
+    def create_orchard(self, *, owner_id, owner_email, name, latitude, longitude, area_ha,
+                       variety, tree_count, publicly_visible, plot_code="P1"):
+        now = datetime.now().astimezone().isoformat()
+        orchard = ET.Element("orchard", {
+            "id": "1", "ownerId": str(int(owner_id)), "ownerEmail": owner_email,
+            "name": name, "latitude": str(latitude), "longitude": str(longitude),
+            "areaHa": str(area_ha), "variety": variety, "treeCount": str(int(tree_count)),
+            "status": "available", "publiclyVisible": "true" if publicly_visible else "false",
+            "createdAt": now, "updatedAt": now,
+        })
+        plots = ET.SubElement(orchard, "plots")
+        ET.SubElement(plots, "plot", {"number": plot_code, "areaHa": str(area_ha),
+                                      "variety": variety, "treeCount": str(int(tree_count))})
+        with self._db() as db:
+            identifier = db.put_next_id("orchards", orchard)
+            return self._orchard(db.get("orchards", identifier))
+
+    def set_orchard_status(self, orchard_id, status, publicly_visible):
+        with self._db() as db:
+            orchard = db.get("orchards", int(orchard_id))
+            if orchard is None:
+                return None
+            orchard.set("status", status)
+            orchard.set("publiclyVisible", "true" if publicly_visible else "false")
+            orchard.set("updatedAt", datetime.now().astimezone().isoformat())
+            db.put("orchards", int(orchard_id), orchard)
+            return _attrs(orchard)
+
+    def team_lead_has_active_orchard(self, user_id, orchard_id):
+        with self._db() as db:
+            harvest_ids = {int(item.get("id")) for item in db.find("harvests")
+                           if item.get("orchardId") == str(int(orchard_id))}
+            if not harvest_ids:
+                return False
+            for tour in db.find("tours", leadUserId=int(user_id), status="in_progress"):
+                if any(item.get("ref", "").isdigit() and int(item.get("ref")) in harvest_ids
+                       for item in tour.findall("harvestRef")):
+                    return True
+            return False
 
     def visible_orchards(self, user):
         """Construit la carte avec maturité, parcelles et récolte la plus récente."""
@@ -107,9 +149,12 @@ class BaseXDomainStore:
     @staticmethod
     def _orchard(node):
         orchard = _attrs(node)
-        return {key: orchard.get(key) for key in (
+        result = {key: orchard.get(key) for key in (
             "id", "name", "latitude", "longitude", "area_ha", "variety", "tree_count",
             "status", "maturity_score", "publicly_visible")}
+        result.update(owner_id=orchard.get("owner_id"), created_at=orchard.get("created_at"),
+                      updated_at=orchard.get("updated_at"))
+        return result
 
     @staticmethod
     def _plot(node):

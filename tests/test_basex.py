@@ -320,6 +320,43 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_orchard_create_status_and_staff_reads_use_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            farmer = store.create_user(name="Farmer", email="farmer@example.test", password_hash="h",
+                                       salt="s", role="farmer")
+            admin = store.create_user(name="Admin", email="admin@example.test", password_hash="h",
+                                      salt="s", role="admin")
+            lead = store.create_user(name="Lead", email="lead@example.test", password_hash="h",
+                                     salt="s", role="team_lead")
+            farmer_actor = {"id":farmer["id"],"role":"farmer"}
+            created = api.handle("POST", "/api/orchards", {}, {
+                "name":"New Grove", "latitude":34.73, "longitude":10.76, "area_ha":2.25,
+                "variety":"Chemlali", "tree_count":90, "plot_code":"North",
+                "publicly_visible":False,
+            }, {}, farmer_actor, "")
+            self.assertEqual(created["status"], "available")
+            self.assertEqual(api.handle("GET", "/api/orchards/mine", {}, {}, {}, farmer_actor, "")[0]["id"], created["id"])
+            with self.assertRaises(api.APIError) as duplicate:
+                api.handle("POST", "/api/orchards", {}, {
+                    "name":"new grove", "latitude":34.73, "longitude":10.76, "area_ha":2.25,
+                    "variety":"Chemlali", "tree_count":90,
+                }, {}, farmer_actor, "")
+            self.assertEqual(duplicate.exception.status, 409)
+
+            staff = api.handle("GET", "/api/staff", {"role":["team_lead"]}, {}, {},
+                               {"id":admin["id"],"role":"admin"}, "")
+            self.assertEqual(staff, [{"id":lead["id"],"name":"Lead"}])
+            result = api.handle("PATCH", f"/api/orchards/{created['id']}", {},
+                                {"status":"planned","publicly_visible":True}, {},
+                                {"id":admin["id"],"role":"admin"}, "")
+            self.assertEqual(result["status"], "planned")
+            self.assertEqual(api.handle("GET", "/api/map", {}, {}, {}, None, "")[0]["name"], "New Grove")
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

@@ -5,6 +5,7 @@ from pathlib import Path
 from . import config, database, security, xml_service, simulators, models
 from .basex_identity import BaseXIdentityStore
 from .basex_domain import BaseXDomainStore
+from .basex_db import BaseXDB
 
 
 def _gemini_ssl_context():
@@ -380,6 +381,17 @@ def handle(method,path,query,body,headers,user,token):
         name=txt(body,"name",limit=140); lat=num(body,"latitude",-90,90); lon=num(body,"longitude",-180,180)
         area=num(body,"area_ha",.01,1e6); variety=txt(body,"variety",limit=100); trees_value=num(body,"tree_count",0,100_000_000,0); trees=int(trees_value)
         if trees!=trees_value: raise APIError(400,"Le nombre d'arbres doit être un entier.")
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXDomainStore()
+            if any((item.get("name") or "").casefold()==name.casefold()
+                   for item in store.orchards_owned_by(user["id"])):
+                raise APIError(409,"Un verger portant ce nom existe déjà dans votre exploitation.")
+            owner=BaseXIdentityStore().user_by_id(user["id"])
+            created=store.create_orchard(owner_id=user["id"],owner_email=owner["email"],name=name,
+                latitude=lat,longitude=lon,area_ha=area,variety=variety,tree_count=trees,
+                publicly_visible=bool(body.get("publicly_visible")),plot_code=txt(body,"plot_code",False,40) or "P1")
+            security.audit(user["id"],"create","orchard",created["id"],name)
+            return created
         with database.connect() as db:
             if db.execute("SELECT 1 FROM orchards WHERE owner_id=? AND lower(name)=lower(?) LIMIT 1",(user["id"],name)).fetchone():
                 raise APIError(409,"Un verger portant ce nom existe déjà dans votre exploitation.")
@@ -391,6 +403,30 @@ def handle(method,path,query,body,headers,user,token):
             return dict(db.execute("SELECT * FROM orchards WHERE id=?",(c.lastrowid,)).fetchone())
     if len(p)==3 and p[1]=="orchards" and method=="PATCH":
         need(user,"collection_manager","team_lead","admin"); oid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXDomainStore()
+            orchard_row=next((item for item in store.orchards_owned_by(user["id"])
+                              if item["id"]==oid),None) if user["role"]=="farmer" else None
+            if user["role"]=="farmer":
+                if not orchard_row: raise APIError(404,"Verger introuvable.")
+            else:
+                with BaseXDB() as db:
+                    node=db.get("orchards",oid)
+                orchard_row=BaseXDomainStore._orchard(node) if node is not None else None
+                if not orchard_row: raise APIError(404,"Verger introuvable.")
+            status=body.get("status",orchard_row["status"])
+            if status not in ("available","planned","in_progress","completed","attention"):
+                raise APIError(400,"Statut invalide.")
+            if user["role"]=="team_lead":
+                if status not in ("in_progress","completed"):
+                    raise APIError(400,"Le chef d'équipe peut uniquement marquer un verger en cours ou terminé.")
+                if not store.team_lead_has_active_orchard(user["id"],oid):
+                    raise APIError(403,"Ce verger n'appartient pas à une tournée active qui vous est affectée.")
+            public=bool(body.get("publicly_visible",orchard_row["publicly_visible"]))
+            updated=store.set_orchard_status(oid,status,public)
+            if updated is None: raise APIError(404,"Verger introuvable.")
+            security.audit(user["id"],"update-status","orchard",oid,status)
+            return {"id":oid,"status":status}
         with database.connect() as db:
             o=orchard(db,oid,user)
             status=body.get("status",o["status"])
@@ -410,6 +446,9 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"collection_manager","admin")
         role=query.get("role",["team_lead"])[0]
         if role!="team_lead": raise APIError(400,"Profil de recherche invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            return [{"id":item["id"],"name":item["name"]} for item in BaseXIdentityStore().users()
+                    if item["role"]==role and item["active"]]
         with database.connect() as db:
             return rows(db.execute("SELECT id,name FROM users WHERE role=? AND active=1 ORDER BY name",(role,)).fetchall())
     if len(p)==4 and p[1]=="plots" and p[3]=="boundary" and method=="PATCH":

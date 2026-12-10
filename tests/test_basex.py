@@ -897,8 +897,9 @@ class BaseXStorageTests(unittest.TestCase):
             legacy.execute("INSERT INTO olive_varieties(name,optimal_maturity) VALUES(?,?)", ("Chemlali", .84))
             legacy.execute("INSERT INTO orchards(owner_id,name,latitude,longitude,area_ha,variety,tree_count) VALUES(1,?,?,?,?,?,?)",
                            ("Verger démo", 34.73, 10.76, 2.5, "Chemlali", 120))
-            legacy.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count) VALUES(1,?,?,?,?)",
-                           ("P1", 2.5, "Chemlali", 120))
+            geometry=json.dumps([[34.72,10.75],[34.72,10.76],[34.73,10.76],[34.73,10.75],[34.72,10.75]])
+            legacy.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count,geometry_json) VALUES(1,?,?,?,?,?)",
+                           ("P1", 2.5, "Chemlali", 120, geometry))
             legacy.execute("INSERT INTO ai_conversations(id,user_id) VALUES('conversation-1',1)")
             legacy.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES('conversation-1','user','Question conservée')")
             legacy.commit()
@@ -912,6 +913,7 @@ class BaseXStorageTests(unittest.TestCase):
             plots = orchard.findall("./plots/plot")
             self.assertEqual(len(plots), 1, ET.tostring(orchard, encoding="unicode"))
             self.assertEqual(plots[0].get("number"), "P1")
+            self.assertEqual(len(plots[0].findall("./boundary/point")),5)
             messages=db.find("ai_messages",conversationId="conversation-1")
             self.assertEqual(len(messages),1)
             self.assertEqual(messages[0].findtext("content"),"Question conservée")

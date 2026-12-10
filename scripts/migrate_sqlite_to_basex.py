@@ -73,8 +73,14 @@ def add_plots(db, orchard_element, orchard_id):
             points = shape if isinstance(shape, list) else shape.get("points", []) if isinstance(shape, dict) else []
             normalized = []
             for point in points:
-                lat = point.get("latitude", point.get("lat"))
-                lon = point.get("longitude", point.get("lng", point.get("lon")))
+                if isinstance(point, (list, tuple)) and len(point) >= 2:
+                    lat, lon = point[0], point[1]
+                elif isinstance(point, dict):
+                    lat = point.get("latitude", point.get("lat"))
+                    lon = point.get("longitude", point.get("lng", point.get("lon")))
+                else:
+                    normalized = []
+                    break
                 if lat is None or lon is None:
                     normalized = []
                     break

@@ -33,11 +33,35 @@ class BaseXDomainStore:
             "createdAt": now, "updatedAt": now,
         })
         plots = ET.SubElement(orchard, "plots")
-        ET.SubElement(plots, "plot", {"number": plot_code, "areaHa": str(area_ha),
-                                      "variety": variety, "treeCount": str(int(tree_count))})
         with self._db() as db:
+            plot_id = db.next_id("plots")
+            ET.SubElement(plots, "plot", {"id": str(plot_id), "number": plot_code, "areaHa": str(area_ha),
+                                      "variety": variety, "treeCount": str(int(tree_count))})
             identifier = db.put_next_id("orchards", orchard)
             return self._orchard(db.get("orchards", identifier))
+
+    def update_plot_boundary(self, plot_id, owner_id, points):
+        with self._db() as db:
+            for orchard in db.find("orchards"):
+                if orchard.get("ownerId") != str(int(owner_id)):
+                    continue
+                plots = orchard.find("plots")
+                if plots is None:
+                    continue
+                plot = next((item for item in plots.findall("plot")
+                             if item.get("id") == str(int(plot_id))), None)
+                if plot is None:
+                    continue
+                previous = plot.find("boundary")
+                if previous is not None:
+                    plot.remove(previous)
+                boundary = ET.SubElement(plot, "boundary")
+                for latitude, longitude in points:
+                    ET.SubElement(boundary, "point", {"latitude": str(latitude),
+                                                       "longitude": str(longitude)})
+                db.put("orchards", orchard.get("id"), orchard)
+                return plot.get("number")
+            return None
 
     def set_orchard_status(self, orchard_id, status, publicly_visible):
         with self._db() as db:
@@ -162,7 +186,8 @@ class BaseXDomainStore:
         points = [] if boundary is None else [
             {"latitude": float(point.get("latitude")), "longitude": float(point.get("longitude"))}
             for point in boundary.findall("point")]
-        return {"id": None, "code": node.get("number"), "area_ha": float(node.get("areaHa", 0)),
+        return {"id": int(node.get("id")) if (node.get("id") or "").isdigit() else None,
+                "code": node.get("number"), "area_ha": float(node.get("areaHa", 0)),
                 "variety": node.get("variety"), "tree_count": int(node.get("treeCount", 0)),
                 "boundary": points}
 

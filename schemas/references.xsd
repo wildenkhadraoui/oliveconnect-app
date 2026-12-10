@@ -33,6 +33,7 @@
           <xs:element name="plot" minOccurs="0" maxOccurs="unbounded" type="ParcelleType" />
         </xs:sequence></xs:complexType><xs:complexType name="ParcelleType">
             <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence><xs:element name="boundary" minOccurs="0" type="ContourType" /></xs:sequence>
+            <xs:attribute name="id" type="xs:positiveInteger" />
             <xs:attribute name="number" type="nomType" use="required" />
             <xs:attribute name="areaHa" type="positiveDecimal" use="required" />
             <xs:attribute name="variety" type="nomType" use="required" />

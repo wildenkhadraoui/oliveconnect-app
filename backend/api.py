@@ -464,6 +464,11 @@ def handle(method,path,query,body,headers,user,token):
             if not math.isfinite(lat) or not math.isfinite(lon) or not -90<=lat<=90 or not -180<=lon<=180:
                 raise APIError(400,"Coordonnées de parcelle hors limites.")
             points.append([round(lat,7),round(lon,7)])
+        if config.STORAGE_BACKEND == "basex":
+            code=BaseXDomainStore().update_plot_boundary(plot_id,user["id"],points)
+            if code is None: raise APIError(404,"Parcelle introuvable.")
+            security.audit(user["id"],"set-boundary","plot",plot_id,f"{code} · {len(points)} points")
+            return {"id":plot_id,"point_count":len(points)}
         with database.connect() as db:
             row=db.execute("SELECT p.id,p.code,o.owner_id FROM plots p JOIN orchards o ON o.id=p.orchard_id WHERE p.id=?",(plot_id,)).fetchone()
             if not row or row["owner_id"]!=user["id"]: raise APIError(404,"Parcelle introuvable.")

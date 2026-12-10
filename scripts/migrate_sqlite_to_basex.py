@@ -64,6 +64,7 @@ def add_plots(db, orchard_element, orchard_id):
     plots_element = ET.SubElement(orchard_element, "plots")
     for row in plots:
         plot = ET.SubElement(plots_element, "plot", {
+            "id": str(row["id"]),
             "number": str(row["code"]), "areaHa": str(row["area_ha"]),
             "variety": str(row["variety"]), "treeCount": str(row["tree_count"]),
         })
@@ -223,6 +224,7 @@ def migrate(source_path=None, db_name=None):
         sequences = base.get("meta", "sequences")
         maxima = {collection: max([int(row[key]) for row in source[collection] if str(row[key]).isdigit()] or [0]) + 1
                   for collection, (_table, key) in TABLES.items() if collection in source}
+        maxima["plots"] = max([int(row["id"]) for row in source["plots"] if str(row["id"]).isdigit()] or [0]) + 1
         for item in sequences.findall("seq"):
             if item.get("name") in maxima:
                 item.set("next", str(max(1, maxima[item.get("name")])))

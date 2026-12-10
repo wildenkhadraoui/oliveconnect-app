@@ -353,7 +353,20 @@ class BaseXStorageTests(unittest.TestCase):
                                 {"status":"planned","publicly_visible":True}, {},
                                 {"id":admin["id"],"role":"admin"}, "")
             self.assertEqual(result["status"], "planned")
-            self.assertEqual(api.handle("GET", "/api/map", {}, {}, {}, None, "")[0]["name"], "New Grove")
+            public_map = api.handle("GET", "/api/map", {}, {}, {}, None, "")
+            self.assertEqual(public_map[0]["name"], "New Grove")
+            plot_id = public_map[0]["plots"][0]["id"]
+            boundary = [[34.70,10.70],[34.80,10.70],[34.80,10.80]]
+            edited = api.handle("PATCH", f"/api/plots/{plot_id}/boundary", {},
+                                {"points":boundary}, {}, farmer_actor, "")
+            self.assertEqual(edited,{"id":plot_id,"point_count":3})
+            updated = api.handle("GET", "/api/orchards", {}, {}, {}, farmer_actor, "")
+            self.assertEqual(updated[0]["plots"][0]["boundary"][0],
+                             {"latitude":34.7,"longitude":10.7})
+            with self.assertRaises(api.APIError) as unauthorized:
+                api.handle("PATCH", f"/api/plots/{plot_id}/boundary", {},
+                           {"points":boundary}, {}, {"id":lead["id"],"role":"farmer"}, "")
+            self.assertEqual(unauthorized.exception.status, 404)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
@@ -391,3 +404,5 @@ class BaseXStorageTests(unittest.TestCase):
             plots = orchard.findall("./plots/plot")
             self.assertEqual(len(plots), 1, ET.tostring(orchard, encoding="unicode"))
             self.assertEqual(plots[0].get("number"), "P1")
+            self.assertEqual(plots[0].get("id"), "1")
+            self.assertEqual(db.next_id("plots"), 2)

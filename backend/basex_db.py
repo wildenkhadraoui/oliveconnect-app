@@ -251,7 +251,7 @@ class BaseXDB:
 
 
 COLLECTIONS = (
-    "users", "sessions", "registration_requests", "orchards", "varieties", "harvests",
+    "users", "sessions", "registration_requests", "orchards", "plots", "varieties", "harvests",
     "alerts", "tours", "resources", "resource_blocks", "harvest_entries", "deliveries",
     "mills", "weather_measurements", "maturity_measurements", "notifications",
     "xml_exchanges", "settings", "audit", "ai_conversations", "ai_messages",

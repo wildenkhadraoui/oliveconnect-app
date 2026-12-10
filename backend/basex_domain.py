@@ -334,6 +334,65 @@ class BaseXDomainStore:
         BaseXIdentityStore().log_audit(actor_id,"assign","tour",int(tour_id),str(assignments))
         return {"tour_id":int(tour_id),"count":len(assignments)}
 
+    def harvest_entry(self, *, tour_id, harvest_id, quantity_kg, bin_id, actor):
+        with self._db() as db:
+            tour=db.get("tours",int(tour_id))
+            if tour is None or tour.get("status")!="in_progress" or (actor["role"]=="team_lead" and tour.get("leadUserId")!=str(int(actor["id"]))):
+                return {"error":"tour"}
+            harvest=db.get("harvests",int(harvest_id))
+            if harvest is None or not any(ref.get("ref")==str(int(harvest_id)) for ref in tour.findall("harvestRef")):
+                return {"error":"harvest"}
+            selected_bin=None
+            if bin_id:
+                assigned=next((resource for item in tour.findall("assignment") for resource in db.find("resources",code=item.get("resourceRef"))
+                               if resource.get("id")==str(int(bin_id)) and resource.tag=="bin"),None)
+                if assigned is None: return {"error":"bin"}
+                selected_bin=assigned
+                capacity=float(selected_bin.get("capacityKg",0))
+                used=sum(float(item.get("quantityKg",0)) for item in db.find("harvest_entries",tourId=int(tour_id),binId=int(bin_id)))
+                if used+quantity_kg>capacity:
+                    return {"error":"capacity"}
+            now=datetime.now().astimezone().isoformat()
+            attrs={"tourId":str(int(tour_id)),"harvestId":str(int(harvest_id)),
+                "orchardId":harvest.get("orchardId"),"quantityKg":str(quantity_kg),
+                "recordedBy":str(int(actor["id"])),"recordedAt":now}
+            if bin_id: attrs["binId"]=str(int(bin_id))
+            entry=ET.Element("harvestEntry",attrs)
+            identifier=db.put_next_id("harvest_entries",entry)
+            owner_id=int(harvest.get("ownerId"))
+        BaseXIdentityStore().notify_user(owner_id,"Récolte enregistrée",f"{quantity_kg:g} kg saisis.","/tracking")
+        BaseXIdentityStore().log_audit(actor["id"],"record","harvest_entry",identifier,f"{quantity_kg:g} kg")
+        return {"id":identifier,"warning":""}
+
+    def deliveries(self):
+        with self._db() as db:
+            deliveries=[_attrs(item) for item in db.find("deliveries")]
+            resources={int(item.get("id")):_attrs(item) for item in db.find("resources")}
+            tours={int(item.get("id")):_attrs(item) for item in db.find("tours")}
+        for item in deliveries:
+            resource=resources.get(item.get("bin_id"),{}); tour=tours.get(item.get("tour_id"),{})
+            item["bin_code"]=resource.get("code"); item["bin_name"]=resource.get("name")
+            item["scheduled_date"]=tour.get("scheduled_date")
+        return sorted(deliveries,key=lambda item:(item.get("created_at", ""),item.get("id",0)),reverse=True)
+
+    def receive_delivery(self, delivery_id, receiver_id):
+        with self._db() as db:
+            node=db.get("deliveries",int(delivery_id))
+            if node is None or node.get("status")!="in_transit": return False
+            node.set("status","received"); node.set("arrivedAt",datetime.now().astimezone().isoformat())
+            node.set("receivedBy",str(int(receiver_id))); db.put("deliveries",int(delivery_id),node)
+        BaseXIdentityStore().log_audit(receiver_id,"receive","delivery",int(delivery_id),"")
+        return True
+
+    def weigh_delivery(self, delivery_id, *, weight_kg, quality, notes, actor_id):
+        with self._db() as db:
+            node=db.get("deliveries",int(delivery_id))
+            if node is None or node.get("status")!="received": return False
+            node.set("weightKg",str(weight_kg)); node.set("quality",quality); node.set("notes",notes[:500])
+            db.put("deliveries",int(delivery_id),node)
+        BaseXIdentityStore().log_audit(actor_id,"weigh","delivery",int(delivery_id),f"{weight_kg:g} kg")
+        return True
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

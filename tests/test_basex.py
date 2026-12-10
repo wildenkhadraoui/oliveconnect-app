@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -42,7 +43,18 @@ class BaseXStorageTests(unittest.TestCase):
         BaseXDB.initialize(self.db_name)
 
     def tearDown(self):
-        self.admin.execute(f"DROP DB {self.db_name}")
+        failure=None
+        for attempt in range(3):
+            session=BaseX13Session(config.BASEX_HOST,config.BASEX_PORT,config.BASEX_USER,config.BASEX_PASSWORD)
+            try:
+                session.execute(f"DROP DB {self.db_name}")
+                return
+            except OSError as exc:
+                failure=exc
+                if attempt<2: time.sleep(.15)
+            finally:
+                session.close()
+        raise failure
 
     def test_sequences_are_atomic_and_monotonic(self):
         with BaseXDB(db_name=self.db_name) as db:
@@ -529,6 +541,7 @@ class BaseXStorageTests(unittest.TestCase):
             lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
             other_lead=store.create_user(name="Other Lead",email="other-lead@example.test",password_hash="h",salt="s",role="team_lead")
             logistics=store.create_user(name="Logistics",email="logistics@example.test",password_hash="h",salt="s",role="logistics_manager")
+            mill=store.create_user(name="Mill",email="mill@example.test",password_hash="h",salt="s",role="mill_manager")
             outsider=store.create_user(name="Outsider",email="outsider@example.test",password_hash="h",salt="s",role="farmer")
             orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
                 name="Tour Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
@@ -576,15 +589,37 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(api.handle("PATCH","/api/tours/progress",{},
                 {"tour_id":tour["id"],"status":"in_progress"},{},
                 {"id":lead["id"],"role":"team_lead"},"")["status"],"in_progress")
+            with self.assertRaises(api.APIError) as over_capacity:
+                api.handle("POST","/api/harvest-entries",{}, {"tour_id":tour["id"],
+                    "harvest_id":harvest["id"],"quantity_kg":900,"bin_id":bin_resource["id"]},{},
+                    {"id":lead["id"],"role":"team_lead"},"")
+            self.assertEqual(over_capacity.exception.status,409)
+            entry=api.handle("POST","/api/harvest-entries",{}, {"tour_id":tour["id"],
+                "harvest_id":harvest["id"],"quantity_kg":400,"bin_id":bin_resource["id"]},{},
+                {"id":lead["id"],"role":"team_lead"},"")
+            self.assertEqual(entry["warning"],"")
+            deliveries=api.handle("GET","/api/deliveries",{},{},{},
+                {"id":mill["id"],"role":"mill_manager"},"")
+            self.assertEqual(len(deliveries),1)
+            delivery_id=deliveries[0]["id"]
+            received=api.handle("PATCH","/api/deliveries/receive",{}, {"id":delivery_id},{},
+                {"id":mill["id"],"role":"mill_manager"},"")
+            self.assertEqual(received["status"],"received")
+            weighed=api.handle("PATCH","/api/deliveries/weight",{}, {"id":delivery_id,
+                "weight_kg":390,"quality":"Bonne","notes":"Échantillon conforme"},{},
+                {"id":mill["id"],"role":"mill_manager"},"")
+            self.assertEqual(weighed["weight_kg"],390)
             self.assertEqual(api.handle("PATCH","/api/tours/progress",{},
                 {"tour_id":tour["id"],"status":"completed"},{},
                 {"id":lead["id"],"role":"team_lead"},"")["status"],"completed")
             self.assertEqual(BaseXDomainStore().harvest_by_id(harvest["id"])["status"],"completed")
             with BaseXDB(db_name=self.db_name) as db:
-                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),4)
+                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),5)
                 self.assertEqual(len(db.find("audit",action="plan")),1)
                 self.assertEqual(len(db.find("audit",action="progress")),2)
                 self.assertEqual(len(db.find("deliveries",tourId=tour["id"])),1)
+                self.assertEqual(len(db.find("harvest_entries",tourId=tour["id"])),1)
+                self.assertEqual(float(db.get("deliveries",delivery_id).get("weightKg")),390)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

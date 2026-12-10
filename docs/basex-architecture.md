@@ -53,6 +53,8 @@ La liste des tournées est filtrée par rôle dans BaseX. La vérification de ma
 
 Les ressources sont stockées par code dans BaseX et leurs opérations de création, lecture, modification et suppression vérifient l'identifiant et les liens aux tournées. L'affectation contrôle la disponibilité, les blocages de calendrier et les conflits de date; les bennes produisent un document de livraison associé.
 
+La saisie des quantités récoltées vérifie l'affectation à une tournée active et la capacité de la benne. La réception et la pesée modifient le document de livraison et sont consignées dans l'audit BaseX.
+
 ## Commandes de diagnostic
 
 ```powershell

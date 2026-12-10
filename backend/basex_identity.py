@@ -14,8 +14,8 @@ def _attrs(element):
     """Expose les attributs XML avec les noms Python utilisés par l'API."""
     result = {re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower(): value
               for key, value in element.attrib.items()}
-    for key in ("id", "user_id", "owner_id", "orchard_id", "tour_id", "harvest_id",
-                "resource_id", "lead_user_id", "manager_id", "reviewed_by", "actor_id",
+    for key in ("id", "user_id", "owner_id", "orchard_id", "tour_id", "harvest_id", "bin_id",
+                "resource_id", "lead_user_id", "manager_id", "reviewed_by", "actor_id", "received_by",
                 "recorded_by", "received_by", "failed_attempts", "tree_count", "quantity",
                 "harvest_count", "plot_count"):
         if key in result:

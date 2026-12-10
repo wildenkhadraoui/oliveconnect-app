@@ -814,6 +814,13 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/harvest-entries" and method=="POST":
         need(user,"team_lead","admin"); tid=int(body.get("tour_id",0)); hid=int(body.get("harvest_id",0))
         kg=num(body,"quantity_kg",.1,1e8); bid=int(body.get("bin_id",0)) or None
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().harvest_entry(tour_id=tid,harvest_id=hid,quantity_kg=kg,bin_id=bid,actor=user)
+            errors={"tour":(409,"Tournée non démarrée ou non affectée."),"harvest":(400,"Récolte absente de cette tournée."),
+                    "bin":(400,"Benne non affectée."),"capacity":(409,"Quantité supérieure à la capacité de la benne.")}
+            if result.get("error") in errors:
+                code,message=errors[result["error"]]; raise APIError(code,message)
+            return result
         with database.connect() as db:
             t=db.execute("SELECT * FROM tours WHERE id=? AND status='in_progress'",(tid,)).fetchone()
             if not t or user["role"]=="team_lead" and t["lead_user_id"]!=user["id"]: raise APIError(409,"Tournée non démarrée ou non affectée.")
@@ -938,17 +945,27 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid}
     if path=="/api/deliveries" and method=="GET":
         need(user,"mill_manager","admin","collection_manager")
+        if config.STORAGE_BACKEND == "basex": return BaseXDomainStore().deliveries()
         with database.connect() as db:
             return rows(db.execute("""SELECT d.*,r.code bin_code,r.name bin_name,t.scheduled_date FROM deliveries d
                JOIN resources r ON r.id=d.bin_id JOIN tours t ON t.id=d.tour_id ORDER BY d.created_at DESC""").fetchall())
     if path=="/api/deliveries/receive" and method=="PATCH":
         need(user,"mill_manager","admin"); did=int(body.get("id",0))
+        if config.STORAGE_BACKEND == "basex":
+            if not BaseXDomainStore().receive_delivery(did,user["id"]):
+                raise APIError(409,"Benne inconnue ou déjà réceptionnée.")
+            return {"id":did,"status":"received"}
         with database.connect() as db:
             c=db.execute("UPDATE deliveries SET status='received',arrived_at=CURRENT_TIMESTAMP,received_by=? WHERE id=? AND status='in_transit'",(user["id"],did))
             if not c.rowcount: raise APIError(409,"Benne inconnue ou déjà réceptionnée.")
         return {"id":did,"status":"received"}
     if path=="/api/deliveries/weight" and method=="PATCH":
         need(user,"mill_manager","admin"); did=int(body.get("id",0)); kg=num(body,"weight_kg",.1,1e8); quality=txt(body,"quality",limit=100)
+        if config.STORAGE_BACKEND == "basex":
+            if not BaseXDomainStore().weigh_delivery(did,weight_kg=kg,quality=quality,
+                    notes=body.get("notes", ""),actor_id=user["id"]):
+                raise APIError(409,"Confirmez d'abord la réception.")
+            return {"id":did,"weight_kg":kg}
         with database.connect() as db:
             c=db.execute("UPDATE deliveries SET weight_kg=?,quality=?,notes=? WHERE id=? AND status='received'",
                          (kg,quality,body.get("notes","")[:500],did))

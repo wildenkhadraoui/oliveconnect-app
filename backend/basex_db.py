@@ -45,6 +45,13 @@ class BaseX13Session(Session):
             self._Session__swrapper.close()
             raise
 
+    def close(self):
+        """Ferme toujours le socket, même si la commande de sortie échoue."""
+        try:
+            super().close()
+        finally:
+            self._Session__swrapper.close()
+
 
 _IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")

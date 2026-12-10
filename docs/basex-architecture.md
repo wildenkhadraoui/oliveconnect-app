@@ -49,7 +49,7 @@ La création d'une demande de récolte valide et journalise le XML d'échange, p
 
 Les alertes sont lues depuis BaseX avec leur verger, leur auteur, les dernières données météo et l'historique. La création, le traitement, l'historique, les notifications et l'audit utilisent également BaseX. Une action de récolte urgente issue d'une alerte crée la demande et son journal XML dans la même base.
 
-La liste des tournées est filtrée par rôle dans BaseX. La vérification de maturité et la planification lient les récoltes au document tournée, changent leurs statuts et conservent l'historique, les notifications et l'audit. Une dérogation explicite permet de planifier malgré un niveau de maturité insuffisant.
+La liste des tournées est filtrée par rôle dans BaseX. La vérification de maturité et la planification lient les récoltes au document tournée, changent leurs statuts et conservent l'historique, les notifications et l'audit. Une dérogation explicite permet de planifier malgré un niveau de maturité insuffisant. Le chef d'équipe affecté peut démarrer puis terminer la tournée; chaque transition actualise les récoltes liées.
 
 ## Commandes de diagnostic
 

@@ -778,6 +778,11 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/tours/progress" and method=="PATCH":
         need(user,"team_lead","admin"); tid=int(body.get("tour_id",0)); status=body.get("status")
         if status not in ("in_progress","completed"): raise APIError(400,"Avancement invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().progress_tour(tid,status=status,actor=user)
+            if result.get("error")=="not_found": raise APIError(404,"Tournée introuvable.")
+            if result.get("error")=="transition": raise APIError(409,"Transition impossible : vérifiez l’état actuel de la tournée.")
+            return result
         with database.connect() as db:
             t=db.execute("SELECT * FROM tours WHERE id=?",(tid,)).fetchone()
             if not t or user["role"]=="team_lead" and t["lead_user_id"]!=user["id"]: raise APIError(404,"Tournée introuvable.")

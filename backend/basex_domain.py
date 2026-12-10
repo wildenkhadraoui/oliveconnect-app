@@ -190,6 +190,39 @@ class BaseXDomainStore:
         identity.log_audit(manager_id,"plan","tour",tour_id,str(harvest_ids))
         return {"id":tour_id,"scheduled_date":scheduled_date,"harvest_ids":harvest_ids,"maturity_warnings":issues}
 
+    def progress_tour(self, tour_id, *, status, actor):
+        expected="planned" if status=="in_progress" else "in_progress"
+        harvest_refs=[]
+        now=datetime.now().astimezone().isoformat()
+        with self._db() as db:
+            tour=db.get("tours",int(tour_id))
+            if tour is None or (actor["role"]=="team_lead" and tour.get("leadUserId")!=str(int(actor["id"]))):
+                return {"error":"not_found"}
+            if tour.get("status")!=expected:
+                return {"error":"transition"}
+            tour.set("status",status); tour.set("updatedAt",now)
+            tour.set("startedAt" if status=="in_progress" else "completedAt",now)
+            db.put("tours",int(tour_id),tour)
+            harvest_refs=[int(item.get("ref")) for item in tour.findall("harvestRef")
+                          if (item.get("ref") or "").isdigit()]
+            state="in_progress" if status=="in_progress" else "completed"
+            for harvest_id in harvest_refs:
+                harvest=db.get("harvests",harvest_id)
+                if harvest is None:
+                    continue
+                harvest.set("status",state); harvest.set("updatedAt",now)
+                ET.SubElement(harvest,"history",{"status":state,"actorId":str(int(actor["id"])),
+                    "note":f"Tournée #{int(tour_id)} {state}.","createdAt":now})
+                db.put("harvests",harvest_id,harvest)
+        identity=BaseXIdentityStore()
+        for harvest_id in harvest_refs:
+            harvest=BaseXDomainStore().harvest_by_id(harvest_id)
+            if harvest:
+                identity.notify_user(harvest["owner_id"],"Avancement de la récolte",
+                    f"La tournée est {state}.","/tracking")
+        identity.log_audit(actor["id"],"progress","tour",int(tour_id),status)
+        return {"id":int(tour_id),"status":status}
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

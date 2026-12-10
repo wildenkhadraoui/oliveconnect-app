@@ -527,6 +527,7 @@ class BaseXStorageTests(unittest.TestCase):
             farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
             manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
             lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
+            other_lead=store.create_user(name="Other Lead",email="other-lead@example.test",password_hash="h",salt="s",role="team_lead")
             outsider=store.create_user(name="Outsider",email="outsider@example.test",password_hash="h",salt="s",role="farmer")
             orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
                 name="Tour Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
@@ -554,9 +555,21 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(api.handle("GET","/api/tours",{},{},{},
                 {"id":outsider["id"],"role":"farmer"},""),[])
             self.assertEqual(BaseXDomainStore().harvest_by_id(harvest["id"])["status"],"scheduled")
+            with self.assertRaises(api.APIError) as hidden_tour:
+                api.handle("PATCH","/api/tours/progress",{}, {"tour_id":tour["id"],"status":"in_progress"},{},
+                    {"id":other_lead["id"],"role":"team_lead"},"")
+            self.assertEqual(hidden_tour.exception.status,404)
+            self.assertEqual(api.handle("PATCH","/api/tours/progress",{},
+                {"tour_id":tour["id"],"status":"in_progress"},{},
+                {"id":lead["id"],"role":"team_lead"},"")["status"],"in_progress")
+            self.assertEqual(api.handle("PATCH","/api/tours/progress",{},
+                {"tour_id":tour["id"],"status":"completed"},{},
+                {"id":lead["id"],"role":"team_lead"},"")["status"],"completed")
+            self.assertEqual(BaseXDomainStore().harvest_by_id(harvest["id"])["status"],"completed")
             with BaseXDB(db_name=self.db_name) as db:
-                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),2)
+                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),4)
                 self.assertEqual(len(db.find("audit",action="plan")),1)
+                self.assertEqual(len(db.find("audit",action="progress")),2)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

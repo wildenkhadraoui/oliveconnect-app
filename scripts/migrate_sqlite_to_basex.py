@@ -70,15 +70,18 @@ def add_plots(db, orchard_element, orchard_id):
         try:
             shape = json.loads(row["geometry_json"] or "null")
             points = shape if isinstance(shape, list) else shape.get("points", []) if isinstance(shape, dict) else []
-            if 3 <= len(points) <= 200:
+            normalized = []
+            for point in points:
+                lat = point.get("latitude", point.get("lat"))
+                lon = point.get("longitude", point.get("lng", point.get("lon")))
+                if lat is None or lon is None:
+                    normalized = []
+                    break
+                normalized.append({"latitude": str(lat), "longitude": str(lon)})
+            if 3 <= len(normalized) <= 200:
                 boundary = ET.SubElement(plot, "boundary")
-                for point in points:
-                    lat = point.get("latitude", point.get("lat"))
-                    lon = point.get("longitude", point.get("lng", point.get("lon")))
-                    if lat is None or lon is None:
-                        boundary.clear()
-                        break
-                    ET.SubElement(boundary, "point", {"latitude": str(lat), "longitude": str(lon)})
+                for point in normalized:
+                    ET.SubElement(boundary, "point", point)
         except (TypeError, ValueError, AttributeError):
             pass
 
@@ -86,6 +89,9 @@ def add_plots(db, orchard_element, orchard_id):
 def build_documents(db):
     """Construit les documents métier et imbrique parcelles, historiques et affectations."""
     source = {name: rows(db, table) for name, (table, _key) in TABLES.items()}
+    source.update({name: rows(db, name) for name in (
+        "settings", "plots", "harvest_history", "alert_history", "tour_harvests",
+        "assignments", "ai_messages")})
     docs = {collection: [] for collection in COLLECTIONS}
     by_user = {int(row["id"]): row for row in source["users"]}
     resources = {int(row["id"]): row for row in source["resources"]}
@@ -141,10 +147,20 @@ def build_documents(db):
 
     for row in source["resources"]:
         kind = row["kind"]
-        element = ET.Element(kind, attrs(row, ("kind", "capacity_kg")))
-        element.set("id", str(row["id"]))
+        common = {"id": str(row["id"]), "code": str(row["code"]), "name": str(row["name"]),
+                  "quantity": str(row["quantity"]), "state": str(row["state"]),
+                  "active": str(bool(row["active"])).lower()}
+        for column, attribute in (("availability_start", "availabilityStart"),
+                                  ("availability_end", "availabilityEnd"), ("notes", "notes")):
+            if row.get(column) is not None:
+                common[attribute] = str(row[column])
+        if kind == "worker" and row.get("specialty"):
+            common["specialty"] = str(row["specialty"])
+        if kind == "tractor" and row.get("plate"):
+            common["plate"] = str(row["plate"])
         if kind == "bin":
-            element.set("capacityKg", str(row["capacity_kg"]))
+            common["capacityKg"] = str(row["capacity_kg"])
+        element = ET.Element(kind, common)
         docs["resources"].append((row["code"], element))
 
     simple = {
@@ -168,7 +184,7 @@ def build_documents(db):
             ET.SubElement(conversation, "message", attrs(dict(message)))
         docs["ai_conversations"].append((row["id"], conversation))
 
-    settings_rows = rows(db, "settings")
+    settings_rows = source["settings"]
     settings_element = ET.Element("settings")
     for row in settings_rows:
         ET.SubElement(settings_element, "setting", attrs(row))
@@ -216,7 +232,10 @@ def migrate(source_path=None, db_name=None):
                                     db=target_name, path=collection)[0])
             if actual < expected:
                 raise RuntimeError(f"Vérification BaseX incomplète pour {collection}: {actual}/{expected}.")
-            print(f"{collection}: {expected} ligne(s) SQLite, {actual} document(s) BaseX")
+            source_count = len(source.get(collection, []))
+            print(f"{collection}: {source_count} enregistrement(s) SQLite, {actual} document(s) BaseX")
+        for table in ("plots", "harvest_history", "alert_history", "tour_harvests", "assignments", "ai_messages"):
+            print(f"  {table}: {len(source[table])} enregistrement(s) imbriqué(s)")
     return counts
 
 

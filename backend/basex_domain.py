@@ -485,6 +485,80 @@ class BaseXDomainStore:
         BaseXIdentityStore().log_audit(actor_id,"block","resource",int(resource_id),reason)
         return {"id":identifier}
 
+    def dashboard(self, user):
+        with self._db() as db:
+            orchards=[_attrs(item) for item in db.find("orchards")]
+            harvests=[_attrs(item) for item in db.find("harvests")]
+            alerts=[_attrs(item) for item in db.find("alerts")]
+            tours=[_attrs(item) for item in db.find("tours")]
+            deliveries=[_attrs(item) for item in db.find("deliveries")]
+            notifications=[_attrs(item) for item in db.find("notifications",userId=int(user["id"]))]
+        if user["role"]=="farmer":
+            orchards=[item for item in orchards if item.get("owner_id")==user["id"]]
+            harvests=[item for item in harvests if item.get("owner_id")==user["id"]]
+            alerts=[item for item in alerts if item.get("owner_id")==user["id"]]
+        return {"orchards":len(orchards),
+            "open_harvests":sum(item.get("status") in ("pending_review","approved","scheduled") for item in harvests),
+            "open_alerts":sum(item.get("status")!="treated" for item in alerts),
+            "completed_harvests":sum(item.get("status")=="completed" for item in harvests),
+            "unread_notifications":sum(not item.get("read_at") for item in notifications),
+            "active_tours":sum(item.get("status") in ("planned","in_progress") for item in tours),
+            "deliveries":sum(item.get("status")=="in_transit" for item in deliveries)}
+
+    def performance_metrics(self, period):
+        today=date.today()
+        if period=="month": start=today-timedelta(days=30)
+        elif period=="season": start=date(today.year if today.month>=10 else today.year-1,10,1)
+        elif period=="all": start=None
+        else: raise ValueError("Période de tableau de bord invalide.")
+        with self._db() as db:
+            entries=[_attrs(item) for item in db.find("harvest_entries")]
+            orchards={int(item.get("id")):_attrs(item) for item in db.find("orchards")}
+            tours=[_attrs(item) for item in db.find("tours")]
+            resources={int(item.get("id")):_attrs(item) | {"kind":item.tag} for item in db.find("resources")}
+        if start:
+            entries=[item for item in entries if item.get("recorded_at", "")[:10]>=start.isoformat()]
+        total_kg=sum(float(item.get("quantity_kg",0)) for item in entries)
+        orchard_areas={item.get("orchard_id"):float(orchards[item["orchard_id"]].get("area_ha",0))
+                       for item in entries if item.get("orchard_id") in orchards}
+        total_area=sum(orchard_areas.values())
+        durations=[]
+        completed=[]
+        for tour in tours:
+            if tour.get("status")!="completed" or not tour.get("completed_at"):
+                continue
+            if start and tour["completed_at"][:10]<start.isoformat():
+                continue
+            completed.append(tour)
+            try:
+                seconds=(datetime.fromisoformat(tour["completed_at"])-datetime.fromisoformat(tour["started_at"])).total_seconds()
+                if seconds>=0: durations.append(seconds/3600)
+            except (TypeError,ValueError):
+                continue
+        fills={}
+        for entry in entries:
+            resource=resources.get(entry.get("bin_id"),{})
+            capacity=float(resource.get("capacity_kg",0) or 0)
+            if resource.get("kind")=="bin" and capacity>0:
+                key=(entry.get("tour_id"),entry.get("bin_id"))
+                fills[key]=fills.get(key,0)+float(entry.get("quantity_kg",0))
+        fill_values=[used/float(resources[bin_id]["capacity_kg"])*100 for (_tour_id,bin_id),used in fills.items()
+                     if bin_id in resources and float(resources[bin_id].get("capacity_kg",0) or 0)>0]
+        week_start=today-timedelta(days=35); week_start-=timedelta(days=week_start.weekday())
+        weekly={(week_start+timedelta(weeks=i)).isoformat():0.0 for i in range(6)}
+        for item in entries:
+            try:
+                day=date.fromisoformat(item.get("recorded_at","")[:10]); monday=day-timedelta(days=day.weekday())
+                if monday.isoformat() in weekly: weekly[monday.isoformat()]+=float(item.get("quantity_kg",0))
+            except (TypeError,ValueError):
+                continue
+        return {"period":period,"start_date":start.isoformat() if start else None,"end_date":today.isoformat(),
+            "harvested_kg":total_kg,"yield_kg_ha":total_kg/total_area if total_area else None,
+            "orchards_measured":len(orchard_areas),"average_delay_hours":sum(durations)/len(durations) if durations else None,
+            "completed_tours":len(completed),"bin_fill_percent":sum(fill_values)/len(fill_values) if fill_values else None,
+            "bins_measured":len(fill_values),"weekly":[{"week_start":day,"harvested_kg":round(kg,1)} for day,kg in weekly.items()],
+            "has_data":bool(entries or completed)}
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

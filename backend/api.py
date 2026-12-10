@@ -1028,9 +1028,13 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/performance" and method=="GET":
         need(user,"collection_manager","admin")
         period=query.get("period",["season"])[0]
+        if config.STORAGE_BACKEND == "basex":
+            try: return BaseXDomainStore().performance_metrics(period)
+            except ValueError as exc: raise APIError(400,str(exc)) from exc
         with database.connect() as db: return performance_metrics(db,period)
     if path=="/api/dashboard" and method=="GET":
         need(user)
+        if config.STORAGE_BACKEND == "basex": return BaseXDomainStore().dashboard(user)
         with database.connect() as db:
             own=" AND owner_id=?" if user["role"]=="farmer" else ""
             arg=(user["id"],) if own else ()

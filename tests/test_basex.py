@@ -692,6 +692,49 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_dashboard_and_performance_metrics_read_basex_documents(self):
+        from datetime import date, datetime, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store=BaseXIdentityStore()
+            farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
+            manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
+                name="Metric Grove",latitude=34.7,longitude=10.7,area_ha=2.0,variety="Chemlali",
+                tree_count=80,publicly_visible=False)
+            with BaseXDB(db_name=self.db_name) as db:
+                db.put("harvests",1,ET.Element("harvest",{"id":"1","orchardId":str(orchard["id"]),
+                    "ownerId":str(farmer["id"]),"harvestType":"planned","desiredDate":date.today().isoformat(),
+                    "estimatedKg":"300","status":"completed"}))
+                db.put("alerts",1,ET.Element("orchardAlert",{"id":"1","orchardId":str(orchard["id"]),
+                    "ownerId":str(farmer["id"]),"type":"rain","status":"new","description":"Pluie",
+                    "latitude":"34.7","longitude":"10.7"}))
+                db.put("harvest_entries",1,ET.Element("harvestEntry",{"id":"1","tourId":"1","harvestId":"1",
+                    "orchardId":str(orchard["id"]),"binId":"1","quantityKg":"600","recordedBy":str(farmer["id"]),
+                    "recordedAt":datetime.now().astimezone().isoformat()}))
+                db.put("resources","BIN-1",ET.Element("bin",{"id":"1","code":"BIN-1","name":"Benne",
+                    "capacityKg":"1000","quantity":"1","state":"available","active":"true"}))
+                db.put("tours",1,ET.Element("tour",{"id":"1","status":"completed",
+                    "startedAt":(datetime.now().astimezone()-timedelta(hours=3)).isoformat(),
+                    "completedAt":datetime.now().astimezone().isoformat()}))
+            dashboard=api.handle("GET","/api/dashboard",{},{},{},{"id":farmer["id"],"role":"farmer"},"")
+            self.assertEqual(dashboard["orchards"],1)
+            self.assertEqual(dashboard["completed_harvests"],1)
+            self.assertEqual(dashboard["open_alerts"],1)
+            metrics=api.handle("GET","/api/performance",{"period":["all"]},{},{},
+                {"id":manager["id"],"role":"collection_manager"},"")
+            self.assertEqual(metrics["harvested_kg"],600)
+            self.assertEqual(metrics["yield_kg_ha"],300)
+            self.assertEqual(metrics["completed_tours"],1)
+            self.assertEqual(metrics["bin_fill_percent"],60)
+            with self.assertRaises(api.APIError):
+                api.handle("GET","/api/performance",{"period":["bad"]},{},{},
+                    {"id":manager["id"],"role":"collection_manager"},"")
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

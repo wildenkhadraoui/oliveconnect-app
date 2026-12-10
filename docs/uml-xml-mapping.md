@@ -38,5 +38,18 @@ Les valeurs atomiques sont des attributs typés : `id` est un entier positif, `a
 
 ## BaseX : collection → document → type XSD → classe Python
 
-Les classes marquées « — » restent des objets internes ou des éléments non couverts par les formats d'échange définis ici; elles ne sont pas inventées dans les XSD. La Partie B documentera leur stockage et leur correspondance BaseX.
+Les classes marquées « — » restent des objets internes ou des éléments non couverts par les formats d'échange définis ici; elles ne sont pas inventées dans les XSD.
+
+Dans BaseX, les documents sont rangés par collection et portent un nom stable. `VergerStockeType` étend `VergerType` pour ajouter `ownerId`; les champs internes absents des échanges suivent le même principe.
+
+| Collection BaseX | Document | Type XML | Classe UML / Python |
+|---|---|---|---|
+| `orchards` | `orchards/3.xml` | `VergerStockeType` étend `VergerType` | Verger |
+| `varieties` | `varieties/Chemlali.xml` | `VarieteType` | Variete |
+| `users` | `users/12.xml` | `UtilisateurType` | Utilisateur |
+| `sessions` | `sessions/<empreinte>.xml` | `SessionType` | Session de sécurité |
+| `settings` | `settings/settings.xml` | `SettingsType` | Paramètres |
+| `meta` | `meta/sequences.xml` | `SequencesType` | Compteurs d'identifiants |
+
+`backend/basex_db.py` lie les valeurs XQuery comme variables externes. Les documents couverts par `schemas/storage/` sont validés avant leur écriture.
 

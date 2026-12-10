@@ -20,6 +20,18 @@ def load_dotenv():
 
 
 load_dotenv()
+# BaseX garde ses fichiers dans le projet, séparément de toute autre instance
+# installée sur l'ordinateur (par exemple celle d'un autre projet).
+BASEX_HOST = os.environ.get("BASEX_HOST", "127.0.0.1")
+BASEX_PORT = int(os.environ.get("BASEX_PORT", "1984"))
+BASEX_USER = os.environ.get("BASEX_USER", "admin")
+BASEX_PASSWORD = os.environ.get("BASEX_PASSWORD", "")
+BASEX_DB = os.environ.get("BASEX_DB", "oliveconnect")
+BASEX_PATH = Path(os.environ.get("BASEX_PATH", DATA_DIR / "basex-instance"))
+if not BASEX_PATH.is_absolute():
+    BASEX_PATH = ROOT / BASEX_PATH
+BASEX_PATH = BASEX_PATH.resolve()
+BASEX_INSTALL_DIR = Path(os.environ.get("BASEX_INSTALL_DIR", r"C:\basex"))
 DB_PATH = Path(os.environ.get("OLIVECONNECT_DB", DATA_DIR / "oliveconnect.sqlite3"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))

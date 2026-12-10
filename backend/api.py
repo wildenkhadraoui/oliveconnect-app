@@ -925,6 +925,7 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":rid,"deleted":True}
     if path=="/api/calendar" and method=="GET":
         need(user,"logistics_manager","collection_manager","admin")
+        if config.STORAGE_BACKEND == "basex": return BaseXDomainStore().calendar()
         with database.connect() as db:
             return {"assignments":rows(db.execute("""SELECT r.id resource_id,r.name,r.kind,t.id tour_id,t.scheduled_date,t.status,a.quantity
                FROM resources r LEFT JOIN assignments a ON a.resource_id=r.id LEFT JOIN tours t ON t.id=a.tour_id
@@ -933,6 +934,12 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/calendar/blocks" and method=="POST":
         need(user,"logistics_manager","admin"); rid=int(body.get("resource_id",0)); start=dte(body.get("start_date")); end=dte(body.get("end_date"))
         if end<start: raise APIError(400,"Période invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            result=BaseXDomainStore().block_resource(resource_id=rid,start_date=start,end_date=end,
+                reason=txt(body,"reason",True,500),actor_id=user["id"])
+            if result.get("error")=="missing": raise APIError(404,"Ressource introuvable.")
+            if result.get("error")=="assigned": raise APIError(409,"La ressource est déjà affectée à une tournée pendant cette période.")
+            return result
         with database.connect() as db:
             if not db.execute("SELECT 1 FROM resources WHERE id=? AND active=1",(rid,)).fetchone():
                 raise APIError(404,"Ressource introuvable.")

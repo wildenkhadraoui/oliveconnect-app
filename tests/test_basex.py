@@ -623,6 +623,33 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_resource_calendar_and_blocks_use_basex(self):
+        from datetime import date, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            user=BaseXIdentityStore().create_user(name="Logistics",email="logistics@example.test",
+                password_hash="h",salt="s",role="logistics_manager")
+            actor={"id":user["id"],"role":"logistics_manager"}
+            resource=api.handle("POST","/api/resources",{}, {"kind":"worker","code":"WRK-1",
+                "name":"Équipe oléicole","specialty":"Taille","quantity":3},{},actor,"")
+            initial=api.handle("GET","/api/calendar",{},{},{},actor,"")
+            self.assertEqual(initial["assignments"][0]["resource_id"],resource["id"])
+            first=(date.today()+timedelta(days=10)).isoformat()
+            last=(date.today()+timedelta(days=12)).isoformat()
+            created=api.handle("POST","/api/calendar/blocks",{}, {"resource_id":resource["id"],
+                "start_date":first,"end_date":last,"reason":"Entretien du matériel"},{},actor,"")
+            data=api.handle("GET","/api/calendar",{},{},{},actor,"")
+            self.assertEqual(data["blocks"][0]["resource_name"],"Équipe oléicole")
+            self.assertEqual(data["blocks"][0]["id"],created["id"])
+            self.assertEqual(data["blocks"][0]["reason"],"Entretien du matériel")
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("users")),1)
+                self.assertEqual(len(db.find("resource_blocks")),1)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

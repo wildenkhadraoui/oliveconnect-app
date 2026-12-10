@@ -393,6 +393,45 @@ class BaseXDomainStore:
         BaseXIdentityStore().log_audit(actor_id,"weigh","delivery",int(delivery_id),f"{weight_kg:g} kg")
         return True
 
+    def calendar(self):
+        with self._db() as db:
+            resources=[_attrs(item) | {"kind":item.tag} for item in db.find("resources")]
+            tours=[item for item in db.find("tours")]
+            blocks=[_attrs(item) for item in db.find("resource_blocks")]
+        assignments=[]
+        for resource in resources:
+            resource_id=resource.get("id")
+            related=[]
+            for tour in tours:
+                for item in tour.findall("assignment"):
+                    if item.get("resourceRef")==resource.get("code"):
+                        related.append({"resource_id":resource_id,"name":resource.get("name"),
+                            "kind":resource.get("kind"),"tour_id":int(tour.get("id")),
+                            "scheduled_date":tour.get("scheduledDate"),"status":tour.get("status"),
+                            "quantity":int(item.get("quantity","1"))})
+            assignments.extend(related or [{"resource_id":resource_id,"name":resource.get("name"),
+                "kind":resource.get("kind"),"tour_id":None,"scheduled_date":None,"status":None,"quantity":None}])
+        resource_names={item.get("id"):item.get("name") for item in resources}
+        for block in blocks:
+            block["resource_name"]=resource_names.get(block.get("resource_id"))
+        return {"assignments":sorted(assignments,key=lambda item:(item.get("kind", ""),item.get("name", ""),item.get("scheduled_date") or "")),
+                "blocks":sorted(blocks,key=lambda item:(item.get("start_date", ""),item.get("id",0)))}
+
+    def block_resource(self, *, resource_id, start_date, end_date, reason, actor_id):
+        with self._db() as db:
+            resource=next((item for item in db.find("resources") if item.get("id")==str(int(resource_id))),None)
+            if resource is None or resource.get("active")!="true": return {"error":"missing"}
+            for tour in db.find("tours"):
+                if tour.get("status") in ("completed","cancelled") or not start_date<=tour.get("scheduledDate","")<=end_date:
+                    continue
+                if any(item.get("resourceRef")==resource.get("code") for item in tour.findall("assignment")):
+                    return {"error":"assigned"}
+            block=ET.Element("resourceBlock",{"resourceId":str(int(resource_id)),"startDate":start_date,
+                "endDate":end_date,"reason":reason[:500],"createdAt":datetime.now().astimezone().isoformat()})
+            identifier=db.put_next_id("resource_blocks",block)
+        BaseXIdentityStore().log_audit(actor_id,"block","resource",int(resource_id),reason)
+        return {"id":identifier}
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

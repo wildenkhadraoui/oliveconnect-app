@@ -67,6 +67,11 @@ def record_generated_xml(db,user,kind,filename,root):
         xml=xml_service.serialiser(models.XMLObject.from_xml(root),kind)
     except ValueError as exc:
         raise APIError(500,"Le document XML généré n'est pas conforme au XSD : "+str(exc))
+    if config.STORAGE_BACKEND == "basex":
+        BaseXIdentityStore().log_xml_exchange(direction="validation",kind=kind,filename=filename,
+            status="success",message="Document métier conforme au XSD.",
+            actor_id=user["id"] if user else None)
+        return xml
     db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('validation',?,?, 'success','Document métier conforme au XSD.',?)",
                (kind,filename,user["id"] if user else None))
     return xml
@@ -485,6 +490,20 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"farmer"); oid=int(body.get("orchard_id",0)); typ=body.get("harvest_type","planned")
         if typ not in ("planned","urgent"): raise APIError(400,"Type invalide.")
         day=dte(body.get("desired_date"),"desired_date",True); kg=num(body,"estimated_kg",1,1e8)
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); orchard_row=domain.orchard_by_id(oid)
+            if not orchard_row or orchard_row.get("owner_id")!=user["id"]:
+                raise APIError(404,"Verger introuvable.")
+            created=domain.create_harvest(orchard_id=oid,owner_id=user["id"],harvest_type=typ,
+                desired_date=day,estimated_kg=kg,actor_id=user["id"])
+            root=xml_service.etree.Element("harvest",{"id":str(created["id"]),"orchardRef":str(oid),
+                "type":typ,"status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
+                "createdAt":created["created_at"]})
+            record_generated_xml(None,user,"harvest",f"harvest-{created['id']}.xml",root)
+            BaseXIdentityStore().notify_role("collection_manager","Nouvelle demande",
+                f"Récolte déclarée pour {orchard_row['name']}.","/harvests")
+            security.audit(user["id"],"create","harvest",created["id"],typ)
+            return {"id":created["id"],"status":"pending_review"}
         with database.connect() as db:
             o=orchard(db,oid,user)
             c=db.execute("INSERT INTO harvest_requests(orchard_id,owner_id,harvest_type,desired_date,estimated_kg) VALUES(?,?,?,?,?)",
@@ -501,6 +520,17 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"collection_manager","admin"); hid=int(p[2]); decision=body.get("decision")
         if decision not in ("approved","rejected"): raise APIError(400,"Décision invalide.")
         note=txt(body,"note",decision=="rejected",1000)
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore()
+            current=domain.harvest_by_id(hid)
+            if not current or current.get("status")!="pending_review":
+                raise APIError(409,"Demande non disponible.")
+            updated=domain.decide_harvest(hid,status=decision,note=note,actor_id=user["id"])
+            if updated is None: raise APIError(409,"Demande non disponible.")
+            message="Demande acceptée." if decision=="approved" else f"Demande refusée : {note}"
+            BaseXIdentityStore().notify_user(current["owner_id"],"Décision de récolte",message,"/harvests")
+            security.audit(user["id"],decision,"harvest",hid,note)
+            return {"id":hid,"status":decision}
         with database.connect() as db:
             h=db.execute("SELECT * FROM harvest_requests WHERE id=? AND status='pending_review'",(hid,)).fetchone()
             if not h: raise APIError(409,"Demande non disponible.")

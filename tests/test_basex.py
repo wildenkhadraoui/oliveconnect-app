@@ -418,6 +418,46 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_harvest_creation_and_admin_decision_persist_history_in_basex(self):
+        from datetime import date, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store=BaseXIdentityStore()
+            farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
+            manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
+                name="Harvest Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
+                tree_count=50,publicly_visible=False)
+            result=api.handle("POST","/api/harvests",{}, {"orchard_id":orchard["id"],
+                "harvest_type":"planned","desired_date":(date.today()+timedelta(days=3)).isoformat(),
+                "estimated_kg":600},{},{"id":farmer["id"],"role":"farmer"},"")
+            self.assertEqual(result["status"],"pending_review")
+            pending=BaseXDomainStore().harvest_by_id(result["id"])
+            self.assertEqual(pending["status"],"pending_review")
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.get("harvests",result["id"]).findall("history")),1)
+                self.assertEqual(len(db.find("xml_exchanges",kind="harvest")),1)
+                self.assertEqual(len(db.find("notifications",userId=manager["id"])),1)
+
+            decision=api.handle("PATCH",f"/api/harvests/{result['id']}/decision",{},
+                {"decision":"approved","note":"Conforme"},{},
+                {"id":manager["id"],"role":"collection_manager"},"")
+            self.assertEqual(decision["status"],"approved")
+            with BaseXDB(db_name=self.db_name) as db:
+                document=db.get("harvests",result["id"])
+                self.assertEqual(document.get("status"),"approved")
+                self.assertEqual(len(document.findall("history")),2)
+                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),1)
+            with self.assertRaises(api.APIError) as duplicate:
+                api.handle("PATCH",f"/api/harvests/{result['id']}/decision",{},
+                    {"decision":"rejected","note":"Trop tard"},{},
+                    {"id":manager["id"],"role":"collection_manager"},"")
+            self.assertEqual(duplicate.exception.status,409)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

@@ -122,6 +122,22 @@ class BaseXIdentityStore:
         with self._db() as db:
             return db.put_next_id("notifications", node)
 
+    def notify_role(self, role, title, body, link=""):
+        return [self.notify_user(user["id"], title, body, link)
+                for user in self.users() if user["active"] and user["role"] == role]
+
+    def log_xml_exchange(self, *, direction, kind, filename, status, message,
+                         actor_id=None, payload=None, retry_of=None):
+        attrs = {"direction": direction, "kind": kind, "filename": filename or "",
+                 "status": status, "message": (message or "")[:1000]}
+        if actor_id is not None: attrs["actorId"] = str(int(actor_id))
+        if retry_of is not None: attrs["retryOf"] = str(int(retry_of))
+        node = ET.Element("xmlExchange", attrs)
+        if payload is not None:
+            ET.SubElement(node, "payload").text = str(payload)
+        with self._db() as db:
+            return db.put_next_id("xml_exchanges", node)
+
     def notifications_for_user(self, user_id, limit=100, retention_days=365):
         with self._db() as db:
             nodes = db.find("notifications", userId=int(user_id))

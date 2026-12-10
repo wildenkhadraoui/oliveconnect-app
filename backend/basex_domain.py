@@ -18,6 +18,44 @@ class BaseXDomainStore:
         with self._db() as db:
             return sorted(int(node.get("id")) for node in db.find("orchards"))
 
+    def orchard_by_id(self, orchard_id):
+        with self._db() as db:
+            node=db.get("orchards",int(orchard_id))
+            return self._orchard(node) if node is not None else None
+
+    def create_harvest(self, *, orchard_id, owner_id, harvest_type, desired_date, estimated_kg, actor_id):
+        now=datetime.now().astimezone().isoformat()
+        node=ET.Element("harvest",{"id":"1","orchardId":str(int(orchard_id)),
+            "ownerId":str(int(owner_id)),"harvestType":harvest_type,"desiredDate":desired_date,
+            "estimatedKg":str(estimated_kg),"status":"pending_review","decisionNote":"",
+            "createdAt":now,"updatedAt":now})
+        ET.SubElement(node,"history",{"status":"pending_review","actorId":str(int(actor_id)),
+            "note":"Demande de récolte créée.","createdAt":now})
+        with self._db() as db:
+            identifier=db.put_next_id("harvests",node)
+            return _attrs(db.get("harvests",identifier))
+
+    def harvest_by_id(self, harvest_id):
+        with self._db() as db:
+            node=db.get("harvests",int(harvest_id))
+            return _attrs(node) if node is not None else None
+
+    def decide_harvest(self, harvest_id, *, status, note, actor_id):
+        now=datetime.now().astimezone().isoformat()
+        with self._db() as db:
+            node=db.get("harvests",int(harvest_id))
+            if node is None or node.get("status")!="pending_review":
+                return None
+            node.set("status",status)
+            node.set("decisionNote",note)
+            node.set("reviewedBy",str(int(actor_id)))
+            node.set("reviewedAt",now)
+            node.set("updatedAt",now)
+            ET.SubElement(node,"history",{"status":status,"actorId":str(int(actor_id)),
+                "note":note or "Demande acceptée.","createdAt":now})
+            db.put("harvests",int(harvest_id),node)
+            return _attrs(node)
+
     def orchards_owned_by(self, user_id):
         with self._db() as db:
             return [self._orchard(node) for node in db.find("orchards", ownerId=int(user_id))]

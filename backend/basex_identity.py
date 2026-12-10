@@ -159,6 +159,31 @@ class BaseXIdentityStore:
                          if entry.get("key") == key), None)
             return item.get("value", default) if item is not None else default
 
+    def settings(self):
+        with self._db() as db:
+            root = db.get("settings", "settings")
+            if root is None:
+                return {}
+            return {item.get("key"): item.get("value", "") for item in root.findall("setting")}
+
+    def update_settings(self, values, updated_by):
+        """Enregistre les paramètres validés dans le document unique XSD."""
+        with self._db() as db:
+            root = db.get("settings", "settings")
+            if root is None:
+                root = ET.Element("settings")
+            by_key = {item.get("key"): item for item in root.findall("setting")}
+            timestamp = datetime.now().astimezone().isoformat()
+            for key, value in values.items():
+                item = by_key.get(key)
+                if item is None:
+                    item = ET.SubElement(root, "setting", {"key": key})
+                item.set("value", str(value))
+                item.set("updatedBy", str(int(updated_by)))
+                item.set("updatedAt", timestamp)
+            db.put("settings", "settings", root)
+            return {item.get("key"): item.get("value", "") for item in root.findall("setting")}
+
     def log_audit(self, actor_id, action, entity, entity_id=None, detail=""):
         node = ET.Element("auditEntry", {
             "actorId": "" if actor_id is None else str(int(actor_id)),

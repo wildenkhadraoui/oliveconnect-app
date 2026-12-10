@@ -355,7 +355,10 @@ def handle(method,path,query,body,headers,user,token):
                 "help":["Depuis Inscription, choisissez un rôle autre qu'administrateur et envoyez une demande. Le compte reste inactif jusqu'à la validation de l'administrateur.","Les récoltes passent par examen et validation avant planification.",
                         "L'agriculteur ne voit que ses propres données privées.","L'aide IA fonctionne après configuration d'une clé côté serveur."]}
     if path=="/api/public/settings" and method=="GET":
-        with database.connect() as db: row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
+        if config.STORAGE_BACKEND == "basex":
+            row={"value":BaseXIdentityStore().setting("alert_types")}
+        else:
+            with database.connect() as db: row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
         try: choices=json.loads(row["value"]) if row else ["maturité optimale","pluie","ravageurs","autre"]
         except (TypeError,ValueError): choices=["maturité optimale","pluie","ravageurs","autre"]
         return {"alert_types":[x for x in choices if x in ("maturité optimale","pluie","ravageurs","autre")]}
@@ -890,12 +893,34 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":rid,"status":decision,"role":r["role"] if r["role"] in security.ROLES else "farmer","active":decision=="approved"}
     if path=="/api/settings" and method=="GET":
         need(user,"admin")
+        if config.STORAGE_BACKEND == "basex": return BaseXIdentityStore().settings()
         with database.connect() as db: return {r["key"]:r["value"] for r in db.execute("SELECT key,value FROM settings")}
     if path=="/api/settings" and method in ("PUT","PATCH"):
         need(user,"admin"); allowed={"maturity_threshold","max_login_attempts","login_lock_minutes","notification_retention_days","import_frequency_minutes","alert_types"}; vals=body.get("settings",{})
         if not isinstance(vals,dict) or not vals: raise APIError(400,"Indiquez au moins un paramètre à enregistrer.")
         unknown=set(vals)-allowed
         if unknown: raise APIError(400,"Paramètre non reconnu : "+", ".join(sorted(unknown)))
+        if config.STORAGE_BACKEND == "basex":
+            normalized={}
+            for key,value in vals.items():
+                if key=="alert_types":
+                    choices=("maturité optimale","pluie","ravageurs","autre")
+                    types=value if isinstance(value,list) else [value]
+                    types=list(dict.fromkeys(str(item).strip() for item in types if str(item).strip()))
+                    if not types or any(item not in choices for item in types):
+                        raise APIError(400,"Choisissez un ou plusieurs types d'alerte valides.")
+                    normalized[key]=json.dumps(types,ensure_ascii=False)
+                    continue
+                try: number=float(value)
+                except (TypeError,ValueError): raise APIError(400,f"Paramètre invalide : {key}.")
+                if key=="maturity_threshold" and not 0<=number<=1 or key!="maturity_threshold" and number<1:
+                    raise APIError(400,f"Valeur invalide : {key}.")
+                if key!="maturity_threshold" and not number.is_integer():
+                    raise APIError(400,f"Le paramètre {key} doit être un entier.")
+                normalized[key]=str(value)
+            result=BaseXIdentityStore().update_settings(normalized,user["id"])
+            security.audit(user["id"],"configure","settings",None,json.dumps(vals))
+            return result
         with database.connect() as db:
             for k,v in vals.items():
                 if k=="alert_types":

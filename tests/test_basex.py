@@ -1,5 +1,6 @@
 """Tests d'intégration BaseX : ils échouent clairement si le serveur est arrêté."""
 import sys
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -213,6 +214,27 @@ class BaseXStorageTests(unittest.TestCase):
             }, {}, None, "")
             self.assertEqual(logged["user"]["role"], "farmer")
             security.revoke_session(logged["token"])
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_settings_routes_validate_and_persist_in_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin = BaseXIdentityStore().create_user(name="Admin", email="admin@example.test",
+                password_hash="h", salt="s", role="admin")
+            actor = {"id": admin["id"], "role": "admin"}
+            self.assertEqual(api.handle("GET", "/api/settings", {}, {}, {}, actor, "")["maturity_threshold"], "0.72")
+            saved = api.handle("PUT", "/api/settings", {}, {
+                "settings": {"maturity_threshold": 0.8, "import_frequency_minutes": 45,
+                             "alert_types": ["pluie", "ravageurs"]},
+            }, {}, actor, "")
+            self.assertEqual(saved["maturity_threshold"], "0.8")
+            self.assertEqual(json.loads(saved["alert_types"]), ["pluie", "ravageurs"])
+            public = api.handle("GET", "/api/public/settings", {}, {}, {}, None, "")
+            self.assertEqual(public["alert_types"], ["pluie", "ravageurs"])
+            with self.assertRaises(api.APIError):
+                api.handle("PATCH", "/api/settings", {}, {"settings": {"maturity_threshold": 1.2}}, {}, actor, "")
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

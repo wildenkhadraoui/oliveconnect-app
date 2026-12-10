@@ -43,6 +43,8 @@ Les routes de connexion/déconnexion, d'administration des comptes (création, r
 
 La lecture de `/api/map`, de `/api/orchards` et de `/api/orchards/mine` lit les vergers et les documents liés dans BaseX. Les réponses gardent les champs attendus par la carte : propriétaire masqué au public, maturité mesurée, optimum de variété, état de récolte, parcelles et contours. Les routes de création d'un verger avec sa parcelle initiale, de changement de statut et de liste des chefs d'équipe utilisent aussi BaseX. Les tests vérifient les doublons, la visibilité publique et le fait qu'un agriculteur ne voit pas les vergers privés d'un autre compte.
 
+La route de lecture des récoltes assemble les documents récolte, verger, compte utilisateur et tournée. Elle applique les mêmes limites d'accès : agriculteur propriétaire, chef d'équipe affecté, ou gestionnaire autorisé.
+
 ## Commandes de diagnostic
 
 ```powershell

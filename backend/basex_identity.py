@@ -15,7 +15,8 @@ def _attrs(element):
     result = {re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower(): value
               for key, value in element.attrib.items()}
     for key in ("id", "user_id", "owner_id", "orchard_id", "tour_id", "harvest_id",
-                "resource_id", "reviewed_by", "failed_attempts", "tree_count", "quantity",
+                "resource_id", "lead_user_id", "manager_id", "reviewed_by", "actor_id",
+                "recorded_by", "received_by", "failed_attempts", "tree_count", "quantity",
                 "harvest_count", "plot_count"):
         if key in result:
             try: result[key] = int(result[key])

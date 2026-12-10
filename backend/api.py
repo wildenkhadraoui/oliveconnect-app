@@ -150,6 +150,10 @@ def visible_orchards(u):
             out.append(item)
         return out
 def harvests(u):
+    if config.STORAGE_BACKEND == "basex":
+        if u["role"] not in ("farmer","team_lead"):
+            need(u,"collection_manager","admin","logistics_manager","mill_manager")
+        return BaseXDomainStore().harvests_for_user(u)
     with database.connect() as db:
         q="""SELECT h.*,o.name orchard_name,u.name farmer_name,t.scheduled_date,t.status tour_status
              FROM harvest_requests h JOIN orchards o ON o.id=h.orchard_id JOIN users u ON u.id=h.owner_id

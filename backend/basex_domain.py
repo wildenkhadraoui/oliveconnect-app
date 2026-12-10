@@ -86,6 +86,37 @@ class BaseXDomainStore:
                     return True
             return False
 
+    def harvests_for_user(self, user):
+        """Joint les demandes XML à leurs vergers, agriculteurs et tournées."""
+        with self._db() as db:
+            harvests = [_attrs(item) for item in db.find("harvests")]
+            orchards = {int(item.get("id")): _attrs(item) for item in db.find("orchards")}
+            users = {int(item.get("id")): _attrs(item) for item in db.find("users")}
+            tours = []
+            for node in db.find("tours"):
+                item = _attrs(node)
+                item["harvest_refs"] = {int(ref.get("ref")) for ref in node.findall("harvestRef")
+                                        if (ref.get("ref") or "").isdigit()}
+                tours.append(item)
+
+        if user["role"] == "farmer":
+            harvests = [item for item in harvests if item.get("owner_id") == user["id"]]
+        elif user["role"] == "team_lead":
+            assigned = {harvest_id for tour in tours if tour.get("lead_user_id") == user["id"]
+                        for harvest_id in tour["harvest_refs"]}
+            harvests = [item for item in harvests if item.get("id") in assigned]
+        result = []
+        for harvest in harvests:
+            orchard = orchards.get(harvest.get("orchard_id"), {})
+            farmer = users.get(harvest.get("owner_id"), {})
+            related = [tour for tour in tours if harvest.get("id") in tour["harvest_refs"]]
+            related.sort(key=lambda item: item.get("scheduled_date", ""), reverse=True)
+            current = related[0] if related else {}
+            result.append(harvest | {"orchard_name": orchard.get("name"),
+                "farmer_name": farmer.get("name"), "scheduled_date": current.get("scheduled_date"),
+                "tour_status": current.get("status")})
+        return sorted(result, key=lambda item: item.get("desired_date", ""), reverse=True)
+
     def visible_orchards(self, user):
         """Construit la carte avec maturité, parcelles et récolte la plus récente."""
         with self._db() as db:

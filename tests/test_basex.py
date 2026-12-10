@@ -14,6 +14,7 @@ from backend import config
 from backend.basex_db import BaseX13Session, BaseXDB
 from backend.xml_repository import XMLRepository
 from backend.basex_identity import BaseXIdentityStore
+from backend.basex_domain import BaseXDomainStore
 from backend import security
 from backend import api
 from backend import database as sqlite_source
@@ -367,6 +368,53 @@ class BaseXStorageTests(unittest.TestCase):
                 api.handle("PATCH", f"/api/plots/{plot_id}/boundary", {},
                            {"points":boundary}, {}, {"id":lead["id"],"role":"farmer"}, "")
             self.assertEqual(unauthorized.exception.status, 404)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_harvest_list_joins_and_scopes_documents_in_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            farmer = store.create_user(name="Farmer", email="farmer@example.test", password_hash="h",
+                                       salt="s", role="farmer")
+            stranger = store.create_user(name="Other", email="other@example.test", password_hash="h",
+                                         salt="s", role="farmer")
+            manager = store.create_user(name="Manager", email="manager@example.test", password_hash="h",
+                                        salt="s", role="collection_manager")
+            lead = store.create_user(name="Lead", email="lead@example.test", password_hash="h",
+                                     salt="s", role="team_lead")
+            domain = BaseXDomainStore()
+            first_orchard = domain.create_orchard(owner_id=farmer["id"], owner_email=farmer["email"],
+                name="First Grove", latitude=34.7, longitude=10.7, area_ha=1.5,
+                variety="Chemlali", tree_count=50, publicly_visible=False)
+            second_orchard = domain.create_orchard(owner_id=stranger["id"], owner_email=stranger["email"],
+                name="Second Grove", latitude=34.8, longitude=10.8, area_ha=1.0,
+                variety="Chemlali", tree_count=30, publicly_visible=False)
+            with BaseXDB(db_name=self.db_name) as db:
+                for hid, orchard, owner, day in ((1, first_orchard, farmer, "2026-12-15"),
+                                                 (2, second_orchard, stranger, "2026-12-16")):
+                    db.put("harvests", hid, ET.Element("harvest", {"id":str(hid),
+                        "orchardId":str(orchard["id"]),"ownerId":str(owner["id"]),
+                        "harvestType":"planned","desiredDate":day,"estimatedKg":"400",
+                        "status":"approved","updatedAt":day+"T08:00:00Z"}))
+                tour = ET.Element("tour", {"id":"1","leadUserId":str(lead["id"]),
+                    "scheduledDate":"2026-12-18","status":"planned"})
+                ET.SubElement(tour,"harvestRef",{"ref":"1"})
+                db.put("tours",1,tour)
+
+            farmer_rows = api.handle("GET","/api/harvests",{},{},{},
+                                     {"id":farmer["id"],"role":"farmer"},"")
+            self.assertEqual([row["id"] for row in farmer_rows],[1])
+            self.assertEqual(farmer_rows[0]["orchard_name"],"First Grove")
+            self.assertEqual(farmer_rows[0]["farmer_name"],"Farmer")
+            self.assertEqual(farmer_rows[0]["scheduled_date"],"2026-12-18")
+            lead_rows = api.handle("GET","/api/harvests",{},{},{},
+                                   {"id":lead["id"],"role":"team_lead"},"")
+            self.assertEqual([row["id"] for row in lead_rows],[1])
+            manager_rows = api.handle("GET","/api/harvests",{},{},{},
+                                      {"id":manager["id"],"role":"collection_manager"},"")
+            self.assertEqual([row["id"] for row in manager_rows],[2,1])
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

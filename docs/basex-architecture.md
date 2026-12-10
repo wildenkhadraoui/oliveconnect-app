@@ -47,6 +47,8 @@ La route de lecture des récoltes assemble les documents récolte, verger, compt
 
 La création d'une demande de récolte valide et journalise le XML d'échange, puis ajoute la demande et son premier événement d'historique dans le document BaseX. La décision du responsable met à jour ce document et ajoute un événement; les notifications et l'audit sont aussi enregistrés. La lecture de l'historique respecte le propriétaire et l'affectation au chef d'équipe.
 
+Les alertes sont lues depuis BaseX avec leur verger, leur auteur, les dernières données météo et l'historique. La création, le traitement, l'historique, les notifications et l'audit utilisent également BaseX. Une action de récolte urgente issue d'une alerte crée la demande et son journal XML dans la même base.
+
 ## Commandes de diagnostic
 
 ```powershell

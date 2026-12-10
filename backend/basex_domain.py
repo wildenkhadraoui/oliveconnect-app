@@ -40,6 +40,73 @@ class BaseXDomainStore:
             node=db.get("harvests",int(harvest_id))
             return _attrs(node) if node is not None else None
 
+    def alert_by_id(self, alert_id):
+        with self._db() as db:
+            node=db.get("alerts",int(alert_id))
+            return _attrs(node) if node is not None else None
+
+    def alert_history(self, alert_id):
+        with self._db() as db:
+            node=db.get("alerts",int(alert_id))
+            if node is None:
+                return None
+            users={int(item.get("id")):_attrs(item) for item in db.find("users")}
+            return [{"status":_attrs(entry).get("status"), "note":_attrs(entry).get("note", ""),
+                     "created_at":_attrs(entry).get("created_at"),
+                     "actor_name":users.get(_attrs(entry).get("actor_id"),{}).get("name")}
+                    for entry in node.findall("history")]
+
+    def alerts_for_user(self, user):
+        with self._db() as db:
+            alerts=[_attrs(item) | {"_node":item} for item in db.find("alerts")]
+            orchards={int(item.get("id")):_attrs(item) for item in db.find("orchards")}
+            users={int(item.get("id")):_attrs(item) for item in db.find("users")}
+            weather=[_attrs(item) for item in db.find("weather_measurements")]
+        if user["role"]=="farmer":
+            alerts=[item for item in alerts if item.get("owner_id")==user["id"]]
+        elif user["role"] not in ("collection_manager","admin"):
+            raise PermissionError("Votre profil ne permet pas de consulter les alertes.")
+        result=[]
+        for alert in alerts:
+            orchard=orchards.get(alert.get("orchard_id"),{})
+            farmer=users.get(alert.get("owner_id"),{})
+            observations=[item for item in weather if item.get("orchard_id")==alert.get("orchard_id")]
+            observations.sort(key=lambda item:(item.get("observed_at", ""),item.get("id",0)),reverse=True)
+            latest=observations[0] if observations else {}
+            node=alert.pop("_node")
+            history=[]
+            for entry in node.findall("history"):
+                event=_attrs(entry); actor=users.get(event.get("actor_id"),{})
+                history.append({"status":event.get("status"),"note":event.get("note", ""),
+                                "created_at":event.get("created_at"),"actor_name":actor.get("name")})
+            result.append(alert | {"orchard_name":orchard.get("name"),"farmer_name":farmer.get("name"),
+                "weather_rain_mm":latest.get("rain_mm"),"weather_temperature_c":latest.get("temperature_c"),
+                "weather_observed_at":latest.get("observed_at"),"history":history})
+        return sorted(result,key=lambda item:(item.get("created_at", ""),item.get("id",0)),reverse=True)
+
+    def create_alert(self, *, orchard_id, owner_id, alert_type, description, latitude, longitude, actor_id):
+        now=datetime.now().astimezone().isoformat()
+        node=ET.Element("orchardAlert",{"id":"1","orchardId":str(int(orchard_id)),
+            "ownerId":str(int(owner_id)),"type":alert_type,"status":"new","description":description,
+            "latitude":str(latitude),"longitude":str(longitude),"action":"","createdAt":now,"updatedAt":now})
+        ET.SubElement(node,"history",{"actorId":str(int(actor_id)),"status":"new",
+            "note":"Signalement initial.","createdAt":now})
+        with self._db() as db:
+            identifier=db.put_next_id("alerts",node)
+            return _attrs(db.get("alerts",identifier))
+
+    def treat_alert(self, alert_id, *, status, action, actor_id):
+        now=datetime.now().astimezone().isoformat()
+        with self._db() as db:
+            node=db.get("alerts",int(alert_id))
+            if node is None or node.get("status")=="treated":
+                return None
+            node.set("status",status); node.set("action",action); node.set("updatedAt",now)
+            ET.SubElement(node,"history",{"actorId":str(int(actor_id)),"status":status,
+                "note":action[:800],"createdAt":now})
+            db.put("alerts",int(alert_id),node)
+            return _attrs(node)
+
     def harvest_history(self, harvest_id):
         with self._db() as db:
             node=db.get("harvests",int(harvest_id))

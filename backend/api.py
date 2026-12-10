@@ -169,6 +169,9 @@ def harvests(u):
         else: need(u,"collection_manager","admin","logistics_manager","mill_manager"); args=()
         return rows(db.execute(q+" ORDER BY h.desired_date DESC",args).fetchall())
 def alerts(u):
+    if config.STORAGE_BACKEND == "basex":
+        need(u,"farmer","collection_manager","admin")
+        return BaseXDomainStore().alerts_for_user(u)
     with database.connect() as db:
         q="""SELECT a.*,o.name orchard_name,u.name farmer_name FROM alerts a
              JOIN orchards o ON o.id=a.orchard_id JOIN users u ON u.id=a.owner_id"""
@@ -598,13 +601,31 @@ def handle(method,path,query,body,headers,user,token):
     if path=="/api/alerts" and method=="GET": need(user); return alerts(user)
     if path=="/api/alerts" and method=="POST":
         need(user,"farmer"); oid=int(body.get("orchard_id",0)); typ=txt(body,"alert_type",limit=60); desc=txt(body,"description",limit=1600)
-        with database.connect() as db:
-            row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
-        try: allowed_alert_types=json.loads(row["value"]) if row else ["maturité optimale","pluie","ravageurs","autre"]
+        if config.STORAGE_BACKEND == "basex":
+            raw_alert_types=BaseXIdentityStore().setting("alert_types")
+        else:
+            with database.connect() as db:
+                row=db.execute("SELECT value FROM settings WHERE key='alert_types'").fetchone()
+            raw_alert_types=row["value"] if row else None
+        try: allowed_alert_types=json.loads(raw_alert_types) if raw_alert_types else ["maturité optimale","pluie","ravageurs","autre"]
         except (TypeError,ValueError): allowed_alert_types=["maturité optimale","pluie","ravageurs","autre"]
         aliases={"weather":"pluie","rain":"pluie","pests":"ravageurs","maturity":"maturité optimale","optimal_maturity":"maturité optimale"}
         typ=aliases.get(typ.casefold(),typ)
         if typ not in allowed_alert_types: raise APIError(400,"Type d'alerte non disponible dans les paramètres de la coopérative.")
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); o=domain.orchard_by_id(oid)
+            if not o or o["owner_id"]!=user["id"]: raise APIError(404,"Verger introuvable.")
+            lat=num(body,"latitude",-90,90,o["latitude"]); lon=num(body,"longitude",-180,180,o["longitude"])
+            alert=domain.create_alert(orchard_id=oid,owner_id=user["id"],alert_type=typ,
+                description=desc,latitude=lat,longitude=lon,actor_id=user["id"])
+            root=xml_service.etree.Element("orchardAlert",{"id":str(alert["id"]),"orchardRef":str(oid),"type":typ,
+                "status":"new","description":desc,"latitude":str(lat),"longitude":str(lon),
+                "createdAt":datetime.now(timezone.utc).isoformat()})
+            record_generated_xml(None,user,"alert",f"alert-{alert['id']}.xml",root)
+            identity=BaseXIdentityStore()
+            identity.notify_role("collection_manager","Nouvelle alerte",f"{typ} signalée pour {o['name']}.","/alerts")
+            identity.log_audit(user["id"],"create","alert",alert["id"],typ)
+            return {"id":alert["id"],"status":"new"}
         with database.connect() as db:
             o=orchard(db,oid,user); lat=num(body,"latitude",-90,90,o["latitude"]); lon=num(body,"longitude",-180,180,o["longitude"])
             c=db.execute("INSERT INTO alerts(orchard_id,owner_id,alert_type,description,latitude,longitude) VALUES(?,?,?,?,?,?)",
@@ -627,6 +648,27 @@ def handle(method,path,query,body,headers,user,token):
         elif action_kind=="close": status="treated"; action="Clôture : "+txt(body,"note",True,700)
         elif action_kind=="urgent_harvest": status="in_progress"; action="Récolte urgente déclenchée."
         if status not in ("in_progress","treated"): raise APIError(400,"Statut d'alerte invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); identity=BaseXIdentityStore(); alert=domain.alert_by_id(aid)
+            if not alert: raise APIError(404,"Alerte introuvable.")
+            if alert["status"]=="treated": raise APIError(409,"Cette alerte est déjà clôturée.")
+            if action_kind=="urgent_harvest":
+                day=dte(body.get("desired_date",(date.today()+timedelta(days=1)).isoformat()),"desired_date",True)
+                kg=num(body,"estimated_kg",1,1e8)
+                harvest=domain.create_harvest(orchard_id=alert["orchard_id"],owner_id=alert["owner_id"],
+                    harvest_type="urgent",desired_date=day,estimated_kg=kg,actor_id=user["id"])
+                hroot=xml_service.etree.Element("harvest",{"id":str(harvest["id"]),"orchardRef":str(alert["orchard_id"]),
+                    "type":"urgent","status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
+                    "createdAt":datetime.now(timezone.utc).isoformat()})
+                record_generated_xml(None,user,"harvest",f"harvest-{harvest['id']}.xml",hroot)
+                action+=f" Demande urgente #{harvest['id']} ({kg:g} kg) pour le {day}."
+                identity.notify_role("collection_manager","Récolte urgente",f"Demande urgente depuis l'alerte #{aid}.","/harvests")
+                identity.notify_user(alert["owner_id"],"Récolte urgente créée",action,"/harvests")
+            saved=domain.treat_alert(aid,status=status,action=action,actor_id=user["id"])
+            if saved is None: raise APIError(409,"Cette alerte est déjà clôturée.")
+            identity.notify_user(alert["owner_id"],"Alerte mise à jour",action,"/alerts")
+            identity.log_audit(user["id"],"treat","alert",aid,action)
+            return {"id":aid,"status":status}
         with database.connect() as db:
             a=db.execute("SELECT * FROM alerts WHERE id=?",(aid,)).fetchone()
             if not a: raise APIError(404,"Alerte introuvable.")
@@ -651,6 +693,15 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":aid,"status":status}
     if len(p)==4 and p[1]=="alerts" and p[3]=="history" and method=="GET":
         need(user); aid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); alert=domain.alert_by_id(aid)
+            if not alert: raise APIError(404,"Alerte introuvable.")
+            if user["role"]=="farmer" and alert["owner_id"]!=user["id"]:
+                raise APIError(404,"Alerte introuvable.")
+            if user["role"] not in ("farmer","collection_manager","admin"):
+                raise APIError(403,"Votre profil ne permet pas de consulter cet historique.")
+            history=domain.alert_history(aid)
+            return history if history is not None else []
         with database.connect() as db:
             a=db.execute("SELECT owner_id FROM alerts WHERE id=?",(aid,)).fetchone()
             if not a: raise APIError(404,"Alerte introuvable.")

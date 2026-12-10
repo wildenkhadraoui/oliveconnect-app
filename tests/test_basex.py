@@ -475,6 +475,48 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_alert_lifecycle_and_urgent_harvest_use_basex(self):
+        from datetime import date, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store=BaseXIdentityStore()
+            farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
+            manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            stranger=store.create_user(name="Stranger",email="stranger@example.test",password_hash="h",salt="s",role="farmer")
+            orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
+                name="Alert Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
+                tree_count=50,publicly_visible=False)
+            farmer_actor={"id":farmer["id"],"role":"farmer"}
+            manager_actor={"id":manager["id"],"role":"collection_manager"}
+            alert=api.handle("POST","/api/alerts",{}, {"orchard_id":orchard["id"],"alert_type":"rain",
+                "description":"Pluie forte","latitude":34.71,"longitude":10.71},{},farmer_actor,"")
+            self.assertEqual(alert["status"],"new")
+            owner_rows=api.handle("GET","/api/alerts",{},{},{},farmer_actor,"")
+            self.assertEqual([item["id"] for item in owner_rows],[alert["id"]])
+            self.assertEqual(owner_rows[0]["orchard_name"],"Alert Grove")
+            manager_rows=api.handle("GET","/api/alerts",{},{},{},manager_actor,"")
+            self.assertEqual(len(manager_rows[0]["history"]),1)
+            with self.assertRaises(api.APIError) as hidden:
+                api.handle("GET",f"/api/alerts/{alert['id']}/history",{},{},{},
+                    {"id":stranger["id"],"role":"farmer"},"")
+            self.assertEqual(hidden.exception.status,404)
+            result=api.handle("PATCH",f"/api/alerts/{alert['id']}/treat",{}, {
+                "action_kind":"urgent_harvest","desired_date":(date.today()+timedelta(days=4)).isoformat(),
+                "estimated_kg":450,
+            },{},manager_actor,"")
+            self.assertEqual(result["status"],"in_progress")
+            history=api.handle("GET",f"/api/alerts/{alert['id']}/history",{},{},{},farmer_actor,"")
+            self.assertEqual([item["status"] for item in history],["new","in_progress"])
+            self.assertEqual(len(api.handle("GET","/api/harvests",{},{},{},farmer_actor,"")),1)
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("xml_exchanges",kind="alert")),1)
+                self.assertEqual(len(db.find("xml_exchanges",kind="harvest")),1)
+                self.assertTrue(db.find("notifications",userId=farmer["id"]))
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

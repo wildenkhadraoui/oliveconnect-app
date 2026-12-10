@@ -17,7 +17,7 @@ from backend.xml_repository import XMLRepository
 from backend.basex_identity import BaseXIdentityStore
 from backend.basex_domain import BaseXDomainStore
 from backend import security
-from backend import api
+from backend import api, xml_service
 from backend import database as sqlite_source
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from migrate_sqlite_to_basex import migrate
@@ -768,6 +768,65 @@ class BaseXStorageTests(unittest.TestCase):
             with self.assertRaises(api.APIError) as missing:
                 api.handle("POST","/api/xml/retry/9999",{},{},{},actor,"")
             self.assertEqual(missing.exception.status,404)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_xml_import_routes_write_references_measurements_and_capacities_to_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin=BaseXIdentityStore().create_user(name="Admin",email="admin@example.test",
+                password_hash="h",salt="s",role="admin")
+            BaseXIdentityStore().create_user(name="Farmer",email="farmer@example.test",
+                password_hash="h",salt="s",role="farmer")
+            actor={"id":admin["id"],"role":"admin"}
+            root=Path(__file__).resolve().parents[1]
+            def import_sample(kind, filename):
+                xml=(root/"samples"/filename).read_text(encoding="utf-8")
+                return api.handle("POST","/api/xml/import",{},
+                    {"kind":kind,"xml":xml,"filename":filename},{},actor,"")
+
+            references=import_sample("references","references.xml")
+            self.assertEqual(references["imported"],7)
+            orchard=BaseXDomainStore().orchard_by_id(1)
+            self.assertEqual(orchard["name"],"Verger de démonstration")
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("resources")),4)
+                self.assertEqual(len(db.find("mills")),1)
+            self.assertEqual(import_sample("weather","weather.xml")["imported"],1)
+            self.assertEqual(import_sample("maturity","maturity.xml")["imported"],1)
+            self.assertEqual(import_sample("capacity","capacity.xml")["imported"],1)
+            self.assertEqual(import_sample("harvest","harvest.xml")["imported"],1)
+            self.assertEqual(import_sample("alert","alert.xml")["imported"],1)
+            tour_xml=("<tourPlan generatedAt=\"2026-12-10T08:00:00Z\"><orchards><orchard id=\"1\" "
+                "name=\"Verger de démonstration\" ownerEmail=\"farmer@example.test\" latitude=\"34.73\" "
+                "longitude=\"10.76\" areaHa=\"2.5\" variety=\"Chemlali\"/></orchards><harvests>"
+                "<harvest id=\"101\" orchardRef=\"1\" type=\"planned\" status=\"pending_review\" "
+                "desiredDate=\"2026-12-15\" estimatedKg=\"650\" createdAt=\"2026-12-10T08:00:00Z\"/>"
+                "</harvests><resources><tractor code=\"TR-01\" name=\"Tracteur\"/></resources>"
+                "<tours><tour id=\"8\" scheduledDate=\"2026-12-15\" status=\"planned\">"
+                "<harvestRef ref=\"101\"/><assignment resourceRef=\"TR-01\" quantity=\"1\"/>"
+                "</tour></tours></tourPlan>")
+            self.assertEqual(api.handle("POST","/api/xml/import",{},
+                {"kind":"tour","xml":tour_xml,"filename":"tour.xml"},{},actor,"")["imported"],1)
+            self.assertAlmostEqual(BaseXDomainStore().orchard_by_id(1)["maturity_score"],.81)
+            self.assertIsNotNone(BaseXDomainStore().harvest_by_id(101))
+            self.assertIsNotNone(BaseXDomainStore().alert_by_id(201))
+            self.assertEqual(BaseXDomainStore().tours_for_user(actor)[0]["id"],8)
+            resource_export=api.handle("POST","/api/xml/export/resources",{},{},{},actor,"")
+            self.assertEqual(xml_service.validate_xml("references",resource_export["xml"]).tag,"referenceData")
+            tour_export=api.handle("POST","/api/xml/export/tours",{},{},{},actor,"")
+            self.assertEqual(xml_service.validate_xml("tour",tour_export["xml"]).tag,"tourPlan")
+            report_export=api.handle("POST","/api/xml/export/report",{}, {"period":"all"},{},actor,"")
+            self.assertEqual(xml_service.validate_xml("report",report_export["xml"]).tag,"campaignReport")
+            synced=api.handle("POST","/api/xml/sync/weather",{},{},{},actor,"")
+            self.assertEqual((synced["kind"],synced["imported"]),("weather",1))
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("weather_measurements")),2)
+                self.assertEqual(len(db.find("maturity_measurements")),1)
+                self.assertEqual(len(db.find("mills")),2)
+                logs=db.find("xml_exchanges")
+                self.assertEqual(sum(node.get("status")=="success" for node in logs),12)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

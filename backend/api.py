@@ -2,6 +2,7 @@ import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from xml.etree import ElementTree as ET
 from . import config, database, security, xml_service, simulators, models
 from .basex_identity import BaseXIdentityStore
 from .basex_domain import BaseXDomainStore
@@ -95,6 +96,197 @@ def xml_import_transaction(kind,filename,user,payload,retry_of=None):
         message="Import XML rejeté : "+str(exc)
         log_xml_import_failure(kind,filename,message,user,payload,retry_of)
         raise APIError(400,message) from exc
+
+def import_xml_basex(kind, root):
+    """Importe les documents d'échange directement dans les collections BaseX."""
+    identity = BaseXIdentityStore()
+    users = {item["email"].lower(): item for item in identity.users()}
+    count = 0
+    with BaseXDB() as db:
+        def advance_sequence(collection, identifier):
+            db.update(
+                'declare namespace update="http://basex.org/modules/update"; '
+                'declare variable $db external; declare variable $name external; '
+                'declare variable $identifier external; '
+                "let $seq := db:get($db, 'meta/sequences.xml')/sequences/seq[@name=$name] "
+                "return if (xs:integer($seq/@next) le xs:integer($identifier)) "
+                "then replace value of node $seq/@next with xs:integer($identifier) + 1 else ()",
+                db=db.db_name, name=collection, identifier=identifier)
+
+        if kind == "references":
+            for item in root.findall("./varieties/variety"):
+                name = item.get("name", "").strip()
+                safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:100] or "variety"
+                existing = next((node for node in db.find("varieties")
+                                 if node.get("name", "").casefold() == name.casefold()), None)
+                identifier = existing.get("id") if existing is not None else safe
+                node = ET.Element("variety", {"name": name,
+                    "optimalMaturity": item.get("optimalMaturity", "0.72")})
+                db.put("varieties", identifier, node)
+                count += 1
+            for source in root.findall("./orchards/orchard"):
+                owner = users.get((source.get("ownerEmail") or "").lower())
+                if not owner:
+                    raise APIError(400, "E-mail propriétaire XML inconnu.")
+                existing = next((node for node in db.find("orchards", ownerId=owner["id"])
+                                 if node.get("name", "").casefold() == source.get("name", "").casefold()), None)
+                orchard_id = int(existing.get("id")) if existing is not None else None
+                values = {"ownerId": str(owner["id"]), "ownerEmail": owner["email"],
+                    "name": source.get("name", ""), "latitude": source.get("latitude", "0"),
+                    "longitude": source.get("longitude", "0"), "areaHa": source.get("areaHa", "0"),
+                    "variety": source.get("variety", ""), "treeCount": source.get("treeCount", "0"),
+                    "publiclyVisible": source.get("publiclyVisible", "false"),
+                    "status": source.get("status", "available"),
+                    "createdAt": existing.get("createdAt") if existing is not None else datetime.now().astimezone().isoformat(),
+                    "updatedAt": datetime.now().astimezone().isoformat()}
+                if existing is not None and existing.get("maturityScore") is not None:
+                    values["maturityScore"] = existing.get("maturityScore")
+                orchard = ET.Element("orchard", values)
+                plots = source.findall("./plots/plot") or [None]
+                total_area = sum(float(plot.get("areaHa")) if plot is not None else float(values["areaHa"])
+                                 for plot in plots)
+                if total_area > float(values["areaHa"]) + .0001:
+                    raise APIError(400, "La surface des parcelles dépasse celle du verger.")
+                plot_container = ET.SubElement(orchard, "plots")
+                old_plots = {node.get("number"): node for node in existing.findall("./plots/plot")} if existing is not None else {}
+                for index, source_plot in enumerate(plots, 1):
+                    code = (source_plot.get("number") if source_plot is not None else "P1") or f"P{index}"
+                    old = old_plots.get(code)
+                    plot_id = old.get("id") if old is not None else str(db.next_id("plots"))
+                    plot = ET.SubElement(plot_container, "plot", {"id": plot_id, "number": code,
+                        "areaHa": source_plot.get("areaHa") if source_plot is not None else values["areaHa"],
+                        "variety": source_plot.get("variety") if source_plot is not None else values["variety"],
+                        "treeCount": source_plot.get("treeCount", "0") if source_plot is not None else values["treeCount"]})
+                    if source_plot is not None:
+                        points = source_plot.findall("./boundary/point")
+                        if points:
+                            boundary = ET.SubElement(plot, "boundary")
+                            for point in points:
+                                ET.SubElement(boundary, "point", dict(point.attrib))
+                    elif old is not None and old.find("boundary") is not None:
+                        plot.append(ET.fromstring(ET.tostring(old.find("boundary"), encoding="utf-8")))
+                if orchard_id is None:
+                    orchard_id = db.put_next_id("orchards", orchard)
+                else:
+                    orchard.set("id", str(orchard_id))
+                    db.put("orchards", orchard_id, orchard)
+                count += 1
+            for source in root.findall("./resources/*"):
+                code = source.get("code", "")
+                old = db.get("resources", code)
+                attrs = dict(source.attrib)
+                attrs["id"] = old.get("id") if old is not None else str(db.next_id("resources"))
+                node = ET.Element(source.tag, attrs)
+                db.put("resources", code, node)
+                count += 1
+            for source in root.findall("./mills/mill"):
+                if source.get("periodEnd", "") < source.get("periodStart", ""):
+                    raise APIError(400, "Période de capacité du pressoir invalide.")
+                node = ET.Element("millCapacity", {"millName": source.get("name", ""),
+                    "capacityKg": source.get("capacityKg", "0"), "periodStart": source.get("periodStart", ""),
+                    "periodEnd": source.get("periodEnd", ""), "source": "xml"})
+                identifier = db.put_next_id("mills", node)
+                count += 1
+        elif kind in ("weather", "maturity"):
+            collection = "weather_measurements" if kind == "weather" else "maturity_measurements"
+            for source in root.findall("./measurement"):
+                if source.get("orchardRef"):
+                    orchard = db.get("orchards", int(source.get("orchardRef")))
+                else:
+                    orchard = next((node for node in db.find("orchards")
+                                    if node.get("name", "").casefold() == (source.get("orchard") or "").casefold()), None)
+                if orchard is None:
+                    raise APIError(400, "Verger XML inconnu; utilisez orchardRef ou son nom exact.")
+                attrs = {"orchardId": orchard.get("id"), "observedAt": source.get("observedAt", ""),
+                         "source": source.get("source", "xml")}
+                if kind == "maturity":
+                    attrs["score"] = source.get("score", "0")
+                    orchard.set("maturityScore", attrs["score"])
+                    orchard.set("updatedAt", datetime.now().astimezone().isoformat())
+                    db.put("orchards", orchard.get("id"), orchard)
+                else:
+                    attrs.update(rainMm=source.get("rainMm", "0"), temperatureC=source.get("temperatureC", "0"))
+                db.put_next_id(collection, ET.Element("maturityMeasurement" if kind == "maturity" else "weatherMeasurement", attrs))
+                count += 1
+        elif kind == "capacity":
+            for source in root.findall("./capacity"):
+                if source.get("periodEnd", "") < source.get("periodStart", ""):
+                    raise APIError(400, "Période de capacité invalide.")
+                node = ET.Element("millCapacity", {"millName": source.get("mill", ""),
+                    "capacityKg": source.get("capacityKg", "0"), "periodStart": source.get("periodStart", ""),
+                    "periodEnd": source.get("periodEnd", ""), "source": "xml"})
+                db.put_next_id("mills", node)
+                count += 1
+        elif kind in ("harvest", "alert"):
+            orchard_id = int(root.get("orchardRef"))
+            parent = db.get("orchards", orchard_id)
+            if parent is None:
+                raise APIError(400, f"Verger XML inconnu : orchardRef={orchard_id}.")
+            identifier = int(root.get("id"))
+            collection = "harvests" if kind == "harvest" else "alerts"
+            old = db.get(collection, identifier)
+            if old is not None and old.get("orchardId") != str(orchard_id):
+                raise APIError(400, "L'enregistrement XML existe déjà pour un autre verger.")
+            if kind == "harvest":
+                attrs = {"id": str(identifier), "orchardId": str(orchard_id), "ownerId": parent.get("ownerId"),
+                    "harvestType": root.get("type", "planned"), "desiredDate": root.get("desiredDate", ""),
+                    "estimatedKg": root.get("estimatedKg", "0"), "status": root.get("status", "pending_review"),
+                    "decisionNote": old.get("decisionNote", "") if old is not None else "",
+                    "createdAt": old.get("createdAt", root.get("createdAt", "")) if old is not None else root.get("createdAt", ""),
+                    "updatedAt": datetime.now().astimezone().isoformat()}
+                node = ET.Element("harvest", attrs)
+                if old is not None:
+                    for child in old:
+                        node.append(ET.fromstring(ET.tostring(child, encoding="utf-8")))
+            else:
+                attrs = {"id": str(identifier), "orchardId": str(orchard_id), "ownerId": parent.get("ownerId"),
+                    "type": root.get("type", "autre"), "status": root.get("status", "new"),
+                    "description": root.get("description", ""), "latitude": root.get("latitude", parent.get("latitude", "0")),
+                    "longitude": root.get("longitude", parent.get("longitude", "0")),
+                    "action": old.get("action", "") if old is not None else "",
+                    "createdAt": old.get("createdAt", root.get("createdAt", "")) if old is not None else root.get("createdAt", ""),
+                    "updatedAt": datetime.now().astimezone().isoformat()}
+                node = ET.Element("orchardAlert", attrs)
+                if old is not None:
+                    for child in old:
+                        node.append(ET.fromstring(ET.tostring(child, encoding="utf-8")))
+            db.put(collection, identifier, node)
+            advance_sequence(collection, identifier)
+            count = 1
+        elif kind == "tour":
+            for source in root.findall("./tours/tour"):
+                harvest_refs = [int(item.get("ref")) for item in source.findall("./harvestRef")]
+                if any(db.get("harvests", hid) is None for hid in harvest_refs):
+                    missing = next(hid for hid in harvest_refs if db.get("harvests", hid) is None)
+                    raise APIError(400, f"La récolte {missing} n'existe pas dans la base.")
+                for assignment in source.findall("./assignment"):
+                    if db.get("resources", assignment.get("resourceRef")) is None:
+                        raise APIError(400, f"La ressource {assignment.get('resourceRef')} n'existe pas dans la base.")
+                identifier = int(source.get("id"))
+                old = db.get("tours", identifier)
+                node = ET.Element("tour", {"id": str(identifier), "scheduledDate": source.get("scheduledDate", ""),
+                    "status": source.get("status", "planned"),
+                    "notes": old.get("notes", "Import XML") if old is not None else "Import XML",
+                    "updatedAt": datetime.now().astimezone().isoformat()})
+                if old is not None:
+                    for attribute in ("leadUserId", "managerId"):
+                        if old.get(attribute):
+                            node.set(attribute, old.get(attribute))
+                for hid in harvest_refs:
+                    ET.SubElement(node, "harvestRef", {"ref": str(hid)})
+                for assignment in source.findall("./assignment"):
+                    ET.SubElement(node, "assignment", dict(assignment.attrib))
+                if old is not None:
+                    for child in old.findall("delivery"):
+                        node.append(ET.fromstring(ET.tostring(child, encoding="utf-8")))
+                    db.put("tours", identifier, node)
+                else:
+                    db.put("tours", identifier, node)
+                advance_sequence("tours", identifier)
+                count += 1
+        else:
+            raise APIError(400, "Import non disponible pour ce XML.")
+    return count
 def need(u,*roles):
     security.require_user(u)
     if roles and u["role"] not in roles: raise APIError(403,"Votre profil ne permet pas cette action.")
@@ -1235,6 +1427,19 @@ def handle(method,path,query,body,headers,user,token):
         except ValueError as e:
             log_xml_import_failure(kind,filename,str(e),user,xml,retry_of)
             raise APIError(422,str(e))
+        if config.STORAGE_BACKEND == "basex":
+            try:
+                count=import_xml_basex(kind,root)
+            except APIError as exc:
+                log_xml_import_failure(kind,filename,str(exc),user,xml,retry_of)
+                raise
+            except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                message="Import XML rejeté : "+str(exc)
+                log_xml_import_failure(kind,filename,message,user,xml,retry_of)
+                raise APIError(400,message) from exc
+            BaseXIdentityStore().log_xml_exchange(direction="import",kind=kind,filename=filename,
+                status="success",message=f"{count} lignes importées.",actor_id=user["id"],payload=xml,retry_of=retry_of)
+            return {"imported":count,"kind":kind}
         count=0
         with xml_import_transaction(kind,filename,user,xml,retry_of) as db:
             if kind=="references":
@@ -1371,17 +1576,85 @@ def handle(method,path,query,body,headers,user,token):
         need(user,"admin"); kind=sync_kinds[path]
         if kind=="capacity": xml=simulators.PressoirSimule.generer_xml()
         else:
-            with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
+            if config.STORAGE_BACKEND == "basex":
+                vergers=[{"id": identifier} for identifier in BaseXDomainStore().orchard_ids()]
+            else:
+                with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
             maker=simulators.StationMeteoSimulee if kind=="weather" else simulators.CapteurMaturiteSimule
             xml=maker.generer_xml(vergers)
         xml_service.validate_xml(kind,xml)
         imported=handle("POST","/api/xml/import",query,{"kind":kind,"xml":xml,"filename":"simulation.xml"},headers,user,token)
-        with database.connect() as db:
-            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('sync',?,'simulation.xml','success',?,?,?)",
-                       (kind,f"{imported['imported']} mesure(s) synchronisée(s).",user["id"],xml))
+        if config.STORAGE_BACKEND == "basex":
+            BaseXIdentityStore().log_xml_exchange(direction="sync",kind=kind,filename="simulation.xml",
+                status="success",message=f"{imported['imported']} mesure(s) synchronisée(s).",
+                actor_id=user["id"],payload=xml)
+        else:
+            with database.connect() as db:
+                db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('sync',?,'simulation.xml','success',?,?,?)",
+                           (kind,f"{imported['imported']} mesure(s) synchronisée(s).",user["id"],xml))
         return {"imported":imported["imported"],"kind":kind,"xml":xml}
     if path=="/api/xml/export/tours" and method=="POST":
         need(user,"collection_manager","logistics_manager","admin")
+        if config.STORAGE_BACKEND == "basex":
+            tour_records=BaseXDomainStore().tours_for_user(user)
+            exportable=[tour for tour in tour_records if tour.get("assignments")]
+            with BaseXDB() as db:
+                harvest_nodes={int(node.get("id")):node for node in db.find("harvests")}
+                orchards={int(node.get("id")):node for node in db.find("orchards")}
+                resources={node.get("code"):node for node in db.find("resources")}
+                users={int(node.get("id")):node for node in db.find("users")}
+            root=xml_service.etree.Element("tourPlan",{"generatedAt":datetime.now(timezone.utc).isoformat()})
+            orchards_el=xml_service.etree.SubElement(root,"orchards")
+            harvests_el=xml_service.etree.SubElement(root,"harvests")
+            resources_el=xml_service.etree.SubElement(root,"resources")
+            tours_el=xml_service.etree.SubElement(root,"tours")
+            orchard_xml={}; harvest_xml={}; resource_xml={}
+            for tour in exportable:
+                refs=[]
+                for hid in tour.get("harvest_ids",[]):
+                    harvest=harvest_nodes.get(int(hid))
+                    if harvest is None: continue
+                    oid=int(harvest.get("orchardId")); orchard_node=orchards.get(oid)
+                    owner=users.get(int(orchard_node.get("ownerId"))) if orchard_node is not None else None
+                    if orchard_node is None or owner is None:
+                        raise APIError(400,f"La récolte {hid} référence un verger ou propriétaire absent.")
+                    orchard_xml.setdefault(oid,{"id":str(oid),"name":orchard_node.get("name",""),"ownerEmail":owner.get("email",""),
+                        "latitude":orchard_node.get("latitude","0"),"longitude":orchard_node.get("longitude","0"),
+                        "areaHa":orchard_node.get("areaHa","0"),"variety":orchard_node.get("variety",""),
+                        "treeCount":orchard_node.get("treeCount","0"),"status":orchard_node.get("status","available"),
+                        "publiclyVisible":orchard_node.get("publiclyVisible","false")})
+                    harvest_xml.setdefault(int(hid),{"id":str(hid),"orchardRef":str(oid),
+                        "type":harvest.get("harvestType","planned"),"status":harvest.get("status","pending_review"),
+                        "desiredDate":harvest.get("desiredDate",""),"estimatedKg":harvest.get("estimatedKg","1"),
+                        "createdAt":harvest.get("createdAt",datetime.now(timezone.utc).isoformat())})
+                    refs.append(int(hid))
+                if not refs: continue
+                attrs={"id":str(tour["id"]),"scheduledDate":tour.get("scheduled_date",""),"status":tour.get("status","planned")}
+                lead=users.get(tour.get("lead_user_id"))
+                if lead is not None: attrs["leadUser"]=lead.get("email","")
+                element=xml_service.etree.SubElement(tours_el,"tour",attrs)
+                for hid in refs: xml_service.etree.SubElement(element,"harvestRef",{"ref":str(hid)})
+                for assignment in tour.get("assignments",[]):
+                    code=assignment.get("resource_ref") or assignment.get("resourceRef")
+                    resource=resources.get(code)
+                    if resource is None: raise APIError(400,f"Ressource {code} affectée introuvable.")
+                    if resource.tag=="bin" and float(resource.get("capacityKg",0) or 0)<=0:
+                        raise APIError(400,f"La benne {code} n'a pas de capacité : export impossible.")
+                    resource_xml.setdefault(code,(resource.tag,{key:value for key,value in resource.attrib.items()
+                        if key in ("code","name","quantity","state","active","specialty","plate","capacityKg","availabilityStart","availabilityEnd","notes")}))
+                    xml_service.etree.SubElement(element,"assignment",{"resourceRef":code,
+                        "quantity":str(assignment.get("quantity",1))})
+            for attrs in orchard_xml.values(): xml_service.etree.SubElement(orchards_el,"orchard",attrs)
+            for attrs in harvest_xml.values(): xml_service.etree.SubElement(harvests_el,"harvest",attrs)
+            for _code,(tag,attrs) in resource_xml.items(): xml_service.etree.SubElement(resources_el,tag,attrs)
+            try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")
+            except ValueError as exc: raise APIError(500,"Export XML non conforme au XSD : "+str(exc)) from exc
+            skipped=len(tour_records)-len(exportable)
+            message=f"{len(exportable)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="tour",filename="tour-export.xml",
+                status="success",message=message,actor_id=user["id"])
+            security.audit(user["id"],"export","tour",None,message)
+            return {"filename":"tour-export.xml","xml":xml,"message":message}
         with database.connect() as db:
             root=xml_service.etree.Element("tourPlan",{"generatedAt":datetime.now(timezone.utc).isoformat()})
             orchards_el=xml_service.etree.SubElement(root,"orchards")
@@ -1423,6 +1696,31 @@ def handle(method,path,query,body,headers,user,token):
             return {"filename":"tour-export.xml","xml":xml,"message":message}
     if path=="/api/xml/export/resources" and method=="POST":
         need(user,"logistics_manager","admin")
+        if config.STORAGE_BACKEND == "basex":
+            root=xml_service.etree.Element("referenceData",{"generatedAt":datetime.now(timezone.utc).isoformat()})
+            resources_el=xml_service.etree.SubElement(root,"resources")
+            with BaseXDB() as db:
+                resources=db.find("resources")
+                mills=db.find("mills")
+            for resource in resources:
+                if resource.tag=="bin" and float(resource.get("capacityKg",0) or 0)<=0:
+                    raise APIError(400,f"La benne {resource.get('code')} n'a pas de capacité : export impossible.")
+                attrs={key:value for key,value in resource.attrib.items()
+                       if key in ("code","name","quantity","state","active","specialty","plate","capacityKg","availabilityStart","availabilityEnd","notes")}
+                xml_service.etree.SubElement(resources_el,resource.tag,attrs)
+            if mills:
+                mills_el=xml_service.etree.SubElement(root,"mills")
+                for mill in mills:
+                    xml_service.etree.SubElement(mills_el,"mill",{"name":mill.get("millName",""),
+                        "capacityKg":mill.get("capacityKg","0"),"periodStart":mill.get("periodStart",""),
+                        "periodEnd":mill.get("periodEnd","")})
+            try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"references")
+            except ValueError as exc: raise APIError(500,"Export XML non conforme au XSD : "+str(exc)) from exc
+            message=f"{len(resources)} ressource(s) et {len(mills)} capacité(s) exportée(s)."
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="references",filename="references-export.xml",
+                status="success",message=message,actor_id=user["id"])
+            security.audit(user["id"],"export","references",None,message)
+            return {"filename":"references-export.xml","xml":xml}
         with database.connect() as db:
             root=xml_service.etree.Element("referenceData", {
                 "generatedAt": datetime.now(timezone.utc).isoformat()
@@ -1456,6 +1754,29 @@ def handle(method,path,query,body,headers,user,token):
             return {"filename":"references-export.xml","xml":xml}
     if path=="/api/xml/export/report" and method=="POST":
         need(user,"admin","collection_manager")
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                vals={"orchardCount":len(db.find("orchards")),
+                    "harvestCount":len(db.find("harvests")),
+                    "completedHarvestCount":sum(item.get("status")=="completed" for item in db.find("harvests")),
+                    "alertCount":len(db.find("alerts")), "tourCount":len(db.find("tours")),
+                    "deliveredKg":sum(float(item.get("weightKg",0) or 0) for item in db.find("deliveries"))}
+            try:
+                metrics=BaseXDomainStore().performance_metrics(body.get("period","season"))
+            except ValueError as exc:
+                raise APIError(400,str(exc)) from exc
+            vals.update({"yieldKgPerHa":metrics["yield_kg_ha"] or 0,
+                "averageTourDurationHours":metrics["average_delay_hours"] or 0,
+                "binFillPercent":metrics["bin_fill_percent"] or 0})
+            root=xml_service.etree.Element("campaignReport")
+            for key,value in vals.items(): xml_service.etree.SubElement(root,key).text=str(value)
+            if metrics["start_date"]: root.set("periodStart",metrics["start_date"])
+            root.set("periodEnd",metrics["end_date"]); root.set("period",metrics["period"])
+            xml=xml_service.serialiser(models.XMLObject.from_xml(root),"report")
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="report",filename="campaign-report.xml",
+                status="success",message="Rapport XML valide.",actor_id=user["id"])
+            security.audit(user["id"],"export","report",None,"Rapport XML valide.")
+            return {"filename":"campaign-report.xml","xml":xml}
         with database.connect() as db:
             vals={"orchardCount":db.execute("SELECT COUNT(*) FROM orchards").fetchone()[0],
                   "harvestCount":db.execute("SELECT COUNT(*) FROM harvest_requests").fetchone()[0],

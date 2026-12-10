@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+from datetime import datetime, date
 
 from backend import xml_service
 
@@ -38,3 +39,20 @@ class XMLSampleTests(unittest.TestCase):
                 objet = xml_service.deserialiser(path.stem, source)
                 rebuilt = xml_service.serialiser(objet, path.stem)
                 self.assertEqual(objet, xml_service.deserialiser(path.stem, rebuilt))
+
+    def test_xml_objects_use_uml_classes_and_typed_dates(self):
+        from backend.models import MesureMaturite, Recolte, Verger
+
+        references = (Path(__file__).resolve().parents[1] / "samples" / "references.xml").read_text(encoding="utf-8")
+        orchard = xml_service.deserialiser("references", references).children[1].children[0]
+        self.assertIsInstance(orchard, Verger)
+
+        harvest_xml = (Path(__file__).resolve().parents[1] / "samples" / "harvest.xml").read_text(encoding="utf-8")
+        harvest = xml_service.deserialiser("harvest", harvest_xml)
+        self.assertIsInstance(harvest, Recolte)
+        self.assertIsInstance(harvest.attributes["desiredDate"], date)
+        self.assertIsInstance(harvest.attributes["createdAt"], datetime)
+
+        maturity_xml = (Path(__file__).resolve().parents[1] / "samples" / "maturity.xml").read_text(encoding="utf-8")
+        measure = xml_service.deserialiser("maturity", maturity_xml).children[0]
+        self.assertIsInstance(measure, MesureMaturite)

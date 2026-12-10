@@ -6,6 +6,7 @@ des champs d'échange lorsqu'un document contient une extension connue du XSD.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime
+import re
 from xml.etree import ElementTree as ET
 
 
@@ -60,16 +61,33 @@ class XMLObject:
     def from_xml(cls, element):
         target = cls
         if cls in (XMLObject, Ressource):
-            target = RESOURCE_TYPES.get(element.tag, XMLObject)
-        children = [XMLObject.from_xml(child) for child in list(element)]
+            target = RESOURCE_TYPES.get(element.tag, ENTITY_TYPES.get(element.tag, XMLObject))
+        children = []
+        for child in list(element):
+            if cls is FluxMaturite and child.tag == "measurement":
+                children.append(MesureMaturite.from_xml(child))
+            elif cls is FluxCapacite and child.tag == "capacity":
+                children.append(Pressoir.from_xml(child))
+            else:
+                children.append(XMLObject.from_xml(child))
         text = element.text
         if text is not None and not text.strip():
             text = None  # Ignore indentation-only text so formatting doesn't change object equality.
         return target(element.tag, {k: _convert(v) for k, v in element.attrib.items()}, children, text)
 
     def to_dict(self):
-        return {"tag": self.tag, **self.attributes,
-                "children": [child.to_dict() for child in self.children], "text": self.text}
+        """Retourne les attributs en clés Python usuelles et garde les éléments imbriqués."""
+        result = {_snake_case(key): value for key, value in self.attributes.items()}
+        for child in self.children:
+            values = result.setdefault(_snake_case(child.tag), [])
+            values.append(child.to_dict())
+        if self.text is not None:
+            result["text"] = self.text
+        return result
+
+
+def _snake_case(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
 @dataclass
@@ -121,6 +139,14 @@ class FluxCapacite(XMLObject): pass
 
 
 RESOURCE_TYPES = {"worker": Ouvrier, "tractor": Tracteur, "bin": Benne, "equipment": Equipement}
+ENTITY_TYPES = {
+    "user": Utilisateur, "variety": Variete, "plot": Parcelle, "orchard": Verger,
+    "mill": Pressoir, "capacity": Pressoir, "harvest": Recolte, "orchardAlert": Alerte,
+    "assignment": Affectation, "tour": Tournee, "measurement": MesureMeteo,
+    "delivery": Livraison, "campaignReport": BilanCampagne,
+    "weatherMeasurement": MesureMeteo, "maturityMeasurement": MesureMaturite,
+    "aiConversation": XMLObject,
+}
 ROOT_TYPES = {
     "references": Referentiel, "weather": FluxMeteo, "maturity": FluxMaturite,
     "capacity": FluxCapacite, "harvest": Recolte, "alert": Alerte,

@@ -55,6 +55,8 @@ Les ressources sont stockées par code dans BaseX et leurs opérations de créat
 
 La saisie des quantités récoltées vérifie l'affectation à une tournée active et la capacité de la benne. La réception et la pesée modifient le document de livraison et sont consignées dans l'audit BaseX.
 
+L'agriculteur peut modifier ou annuler une demande qui n'est pas engagée dans une tournée démarrée. Le changement retire la référence de récolte de la tournée planifiée, et annule/nettoie cette tournée avec ses affectations si elle ne contient plus aucune récolte.
+
 ## Commandes de diagnostic
 
 ```powershell

@@ -223,6 +223,59 @@ class BaseXDomainStore:
         identity.log_audit(actor["id"],"progress","tour",int(tour_id),status)
         return {"id":int(tour_id),"status":status}
 
+    def update_harvest_request(self, harvest_id, *, action, desired_date, estimated_kg, actor):
+        now=datetime.now().astimezone().isoformat(); tour_id=None; tour_status=None
+        with self._db() as db:
+            harvest=db.get("harvests",int(harvest_id))
+            if harvest is None or harvest.get("ownerId")!=str(int(actor["id"])):
+                return {"error":"missing"}
+            for tour in db.find("tours"):
+                if any(ref.get("ref")==str(int(harvest_id)) for ref in tour.findall("harvestRef")):
+                    tour_id=int(tour.get("id")); tour_status=tour.get("status")
+                    break
+            if tour_status in ("in_progress","completed"):
+                return {"error":"started"}
+            old_status=harvest.get("status")
+            if action=="cancel":
+                if old_status in ("cancelled","completed"):
+                    return {"error":"not_editable"}
+                harvest.set("status","cancelled")
+                note="Demande annulée par l'agriculteur."
+            else:
+                if old_status not in ("pending_review","approved","scheduled"):
+                    return {"error":"not_editable"}
+                harvest.set("desiredDate",desired_date); harvest.set("estimatedKg",str(estimated_kg))
+                harvest.set("status","pending_review")
+                note=str({"desired_date":desired_date,"estimated_kg":estimated_kg})
+            harvest.set("updatedAt",now)
+            ET.SubElement(harvest,"history",{"status":harvest.get("status"),"actorId":str(int(actor["id"])),
+                "note":note[:800],"createdAt":now})
+            db.put("harvests",int(harvest_id),harvest)
+            if tour_id is not None:
+                tour=db.get("tours",tour_id)
+                for ref in list(tour.findall("harvestRef")):
+                    if ref.get("ref")==str(int(harvest_id)): tour.remove(ref)
+                remaining=tour.findall("harvestRef")
+                if not remaining and tour.get("status")=="planned":
+                    tour.set("status","cancelled"); tour.set("updatedAt",now)
+                    for delivery_ref in list(tour.findall("delivery")):
+                        ref=delivery_ref.get("ref")
+                        if ref and db.get("deliveries",ref) is not None:
+                            db.delete("deliveries",ref)
+                        tour.remove(delivery_ref)
+                    for assignment in list(tour.findall("assignment")): tour.remove(assignment)
+                db.put("tours",tour_id,tour)
+            owner_id=int(harvest.get("ownerId"))
+            result_status=harvest.get("status")
+        identity=BaseXIdentityStore()
+        if action=="cancel":
+            identity.notify_role("collection_manager","Collecte annulée",f"Demande {harvest_id} annulée.","/harvests")
+            identity.log_audit(actor["id"],"cancel","harvest",int(harvest_id),note)
+        else:
+            identity.notify_role("collection_manager","Collecte modifiée",f"Demande {harvest_id} modifiée.","/harvests")
+            identity.log_audit(actor["id"],"update","harvest",int(harvest_id),note)
+        return {"id":int(harvest_id),"status":result_status}
+
     def resources(self):
         with self._db() as db:
             items=[]

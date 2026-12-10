@@ -650,6 +650,48 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_farmer_can_modify_or_cancel_harvest_and_release_planned_tour(self):
+        from datetime import date, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store=BaseXIdentityStore()
+            farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
+            manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
+            orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
+                name="Editable Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
+                tree_count=50,publicly_visible=False)
+            farmer_actor={"id":farmer["id"],"role":"farmer"}; manager_actor={"id":manager["id"],"role":"collection_manager"}
+            harvest_ids=[]
+            for estimate in (300,450):
+                created=api.handle("POST","/api/harvests",{}, {"orchard_id":orchard["id"],
+                    "harvest_type":"planned","desired_date":(date.today()+timedelta(days=5)).isoformat(),
+                    "estimated_kg":estimate},{},farmer_actor,"")
+                api.handle("PATCH",f"/api/harvests/{created['id']}/decision",{},
+                    {"decision":"approved","note":"Validée"},{},manager_actor,"")
+                harvest_ids.append(created["id"])
+            tour=api.handle("POST","/api/tours",{}, {"harvest_ids":harvest_ids,
+                "scheduled_date":(date.today()+timedelta(days=8)).isoformat(),"lead_user_id":lead["id"],
+                "maturity_override":True},{},manager_actor,"")
+            edited=api.handle("PATCH",f"/api/harvests/{harvest_ids[0]}",{}, {
+                "desired_date":(date.today()+timedelta(days=12)).isoformat(),"estimated_kg":320},{},farmer_actor,"")
+            self.assertEqual(edited["status"],"pending_review")
+            with BaseXDB(db_name=self.db_name) as db:
+                remaining=db.get("tours",tour["id"])
+                self.assertEqual([ref.get("ref") for ref in remaining.findall("harvestRef")],[str(harvest_ids[1])])
+            cancelled=api.handle("PATCH",f"/api/harvests/{harvest_ids[1]}",{}, {"action":"cancel"},{},farmer_actor,"")
+            self.assertEqual(cancelled["status"],"cancelled")
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(db.get("tours",tour["id"]).get("status"),"cancelled")
+                self.assertFalse(db.get("tours",tour["id"]).findall("harvestRef"))
+            with self.assertRaises(api.APIError) as duplicate_cancel:
+                api.handle("PATCH",f"/api/harvests/{harvest_ids[1]}",{}, {"action":"cancel"},{},farmer_actor,"")
+            self.assertEqual(duplicate_cancel.exception.status,409)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

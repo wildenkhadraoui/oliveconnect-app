@@ -549,6 +549,20 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":hid,"status":decision}
     if len(p)==3 and p[1]=="harvests" and method=="PATCH":
         need(user,"farmer"); hid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); current=domain.harvest_by_id(hid)
+            if not current or current["owner_id"]!=user["id"]: raise APIError(404,"Collecte introuvable.")
+            action="cancel" if body.get("action")=="cancel" else "update"
+            day=current["desired_date"]; kg=current["estimated_kg"]
+            if action!="cancel":
+                day=dte(body.get("desired_date",day),"desired_date",True)
+                kg=num({"kg":body.get("estimated_kg",kg)},"kg",1,1e8)
+            result=domain.update_harvest_request(hid,action=action,desired_date=day,
+                estimated_kg=kg,actor=user)
+            if result.get("error")=="missing": raise APIError(404,"Collecte introuvable.")
+            if result.get("error")=="started": raise APIError(409,"Tournée déjà démarrée.")
+            if result.get("error")=="not_editable": raise APIError(409,"Collecte non modifiable.")
+            return result
         with database.connect() as db:
             h=db.execute("SELECT * FROM harvest_requests WHERE id=? AND owner_id=?",(hid,user["id"])).fetchone()
             if not h: raise APIError(404,"Collecte introuvable.")

@@ -755,6 +755,11 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":c.lastrowid}
     if path=="/api/notifications" and method=="GET":
         need(user)
+        if config.STORAGE_BACKEND == "basex":
+            store=BaseXIdentityStore()
+            try: days=max(1,int(float(store.setting("notification_retention_days","365"))))
+            except (TypeError,ValueError): days=365
+            return store.notifications_for_user(user["id"],100,days)
         with database.connect() as db:
             setting=db.execute("SELECT value FROM settings WHERE key='notification_retention_days'").fetchone()
             try: days=max(1,int(float(setting["value"]))) if setting else 365
@@ -763,6 +768,10 @@ def handle(method,path,query,body,headers,user,token):
             return rows(db.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 100",(user["id"],)).fetchall())
     if path=="/api/notifications/read" and method=="PATCH":
         need(user); nid=int(body.get("id",0))
+        if config.STORAGE_BACKEND == "basex":
+            if not BaseXIdentityStore().mark_notification_read(nid,user["id"]):
+                raise APIError(404,"Notification introuvable.")
+            return {"id":nid,"read":True}
         with database.connect() as db:
             c=db.execute("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",(nid,user["id"]))
             if not c.rowcount: raise APIError(404,"Notification introuvable.")

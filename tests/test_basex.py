@@ -238,6 +238,39 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_notifications_are_private_readable_and_expire_in_basex(self):
+        from datetime import datetime, timedelta, timezone
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            first = store.create_user(name="First", email="first@example.test", password_hash="h",
+                                      salt="s", role="farmer")
+            second = store.create_user(name="Second", email="second@example.test", password_hash="h",
+                                       salt="s", role="farmer")
+            first_id = store.notify_user(first["id"], "Hello", "Private notification", "/home")
+            second_id = store.notify_user(second["id"], "Hello", "Other user", "/home")
+            actor = {"id": first["id"], "role": "farmer"}
+            visible = api.handle("GET", "/api/notifications", {}, {}, {}, actor, "")
+            self.assertEqual([item["id"] for item in visible], [first_id])
+            with self.assertRaises(api.APIError) as private:
+                api.handle("PATCH", "/api/notifications/read", {}, {"id": second_id}, {}, actor, "")
+            self.assertEqual(private.exception.status, 404)
+            self.assertTrue(api.handle("PATCH", "/api/notifications/read", {}, {"id": first_id}, {}, actor, "")["read"])
+            self.assertTrue(BaseXIdentityStore().notifications_for_user(first["id"])[0]["read_at"])
+
+            stale = ET.Element("notification", {"userId": str(first["id"]), "title": "Old",
+                "body": "Expired", "createdAt": (datetime.now(timezone.utc)-timedelta(days=400)).isoformat()})
+            with BaseXDB(db_name=self.db_name) as db:
+                stale_id = db.put_next_id("notifications", stale)
+            retained = BaseXIdentityStore().notifications_for_user(first["id"])
+            self.assertEqual([item["id"] for item in retained], [first_id])
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertIsNone(db.get("notifications", stale_id))
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

@@ -16,7 +16,7 @@ def _attrs(element):
         "lockedUntil": "locked_until", "createdAt": "created_at",
         "userId": "user_id", "csrfToken": "csrf_token", "expiresAt": "expires_at",
         "orchardSummary": "orchard_summary", "reviewedBy": "reviewed_by",
-        "reviewedAt": "reviewed_at",
+        "reviewedAt": "reviewed_at", "readAt": "read_at",
     }
     result = {aliases.get(key, key): value for key, value in element.attrib.items()}
     for key in ("id", "user_id", "failed_attempts"):
@@ -115,6 +115,32 @@ class BaseXIdentityStore:
         })
         with self._db() as db:
             return db.put_next_id("notifications", node)
+
+    def notifications_for_user(self, user_id, limit=100, retention_days=365):
+        with self._db() as db:
+            nodes = db.find("notifications", userId=int(user_id))
+            cutoff = datetime.now().astimezone().timestamp() - max(1, int(retention_days)) * 86400
+            items = []
+            for node in nodes:
+                try:
+                    created = datetime.fromisoformat(node.get("createdAt", "")).timestamp()
+                    if created < cutoff:
+                        db.delete("notifications", node.get("id"))
+                        continue
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                items.append(_attrs(node))
+        items.sort(key=lambda item: (item.get("created_at", ""), item.get("id", 0)), reverse=True)
+        return items[:max(1, int(limit))]
+
+    def mark_notification_read(self, notification_id, user_id):
+        with self._db() as db:
+            node = db.get("notifications", int(notification_id))
+            if node is None or node.get("userId") != str(int(user_id)):
+                return False
+            node.set("readAt", datetime.now().astimezone().isoformat())
+            db.put("notifications", int(notification_id), node)
+            return True
 
     def registration_requests(self):
         with self._db() as db:

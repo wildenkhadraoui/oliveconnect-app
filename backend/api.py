@@ -573,6 +573,17 @@ def handle(method,path,query,body,headers,user,token):
             return {"id":hid,"status":"pending_review"}
     if len(p)==4 and p[1]=="harvests" and p[3]=="history" and method=="GET":
         need(user); hid=int(p[2])
+        if config.STORAGE_BACKEND == "basex":
+            domain=BaseXDomainStore(); harvest=domain.harvest_by_id(hid)
+            if not harvest: raise APIError(404,"Collecte introuvable.")
+            if user["role"]=="farmer" and harvest["owner_id"]!=user["id"]:
+                raise APIError(404,"Collecte introuvable.")
+            if user["role"]=="team_lead" and not domain.team_lead_has_harvest(user["id"],hid):
+                raise APIError(404,"Collecte introuvable.")
+            if user["role"] not in ("farmer","team_lead","collection_manager","admin"):
+                raise APIError(403,"Votre profil ne permet pas de consulter cet historique.")
+            events=domain.harvest_history(hid)
+            return events if events is not None else []
         with database.connect() as db:
             h=db.execute("SELECT owner_id FROM harvest_requests WHERE id=?",(hid,)).fetchone()
             if not h: raise APIError(404,"Collecte introuvable.")

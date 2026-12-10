@@ -45,7 +45,7 @@ La lecture de `/api/map`, de `/api/orchards` et de `/api/orchards/mine` lit les 
 
 La route de lecture des récoltes assemble les documents récolte, verger, compte utilisateur et tournée. Elle applique les mêmes limites d'accès : agriculteur propriétaire, chef d'équipe affecté, ou gestionnaire autorisé.
 
-La création d'une demande de récolte valide et journalise le XML d'échange, puis ajoute la demande et son premier événement d'historique dans le document BaseX. La décision du responsable met à jour ce document et ajoute un événement; les notifications et l'audit sont aussi enregistrés.
+La création d'une demande de récolte valide et journalise le XML d'échange, puis ajoute la demande et son premier événement d'historique dans le document BaseX. La décision du responsable met à jour ce document et ajoute un événement; les notifications et l'audit sont aussi enregistrés. La lecture de l'historique respecte le propriétaire et l'affectation au chef d'équipe.
 
 ## Commandes de diagnostic
 

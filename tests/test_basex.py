@@ -427,6 +427,8 @@ class BaseXStorageTests(unittest.TestCase):
             store=BaseXIdentityStore()
             farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
             manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
+            stranger=store.create_user(name="Stranger",email="stranger@example.test",password_hash="h",salt="s",role="farmer")
             orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
                 name="Harvest Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
                 tree_count=50,publicly_visible=False)
@@ -446,10 +448,25 @@ class BaseXStorageTests(unittest.TestCase):
                 {"id":manager["id"],"role":"collection_manager"},"")
             self.assertEqual(decision["status"],"approved")
             with BaseXDB(db_name=self.db_name) as db:
+                tour=ET.Element("tour",{"id":"1","leadUserId":str(lead["id"]),
+                    "scheduledDate":"2026-12-18","status":"planned"})
+                ET.SubElement(tour,"harvestRef",{"ref":str(result["id"])})
+                db.put("tours",1,tour)
                 document=db.get("harvests",result["id"])
                 self.assertEqual(document.get("status"),"approved")
                 self.assertEqual(len(document.findall("history")),2)
                 self.assertEqual(len(db.find("notifications",userId=farmer["id"])),1)
+            owner_history=api.handle("GET",f"/api/harvests/{result['id']}/history",{},{},{},
+                {"id":farmer["id"],"role":"farmer"},"")
+            self.assertEqual([event["status"] for event in owner_history],["pending_review","approved"])
+            self.assertEqual(owner_history[1]["actor_name"],"Manager")
+            lead_history=api.handle("GET",f"/api/harvests/{result['id']}/history",{},{},{},
+                {"id":lead["id"],"role":"team_lead"},"")
+            self.assertEqual(len(lead_history),2)
+            with self.assertRaises(api.APIError) as hidden:
+                api.handle("GET",f"/api/harvests/{result['id']}/history",{},{},{},
+                    {"id":stranger["id"],"role":"farmer"},"")
+            self.assertEqual(hidden.exception.status,404)
             with self.assertRaises(api.APIError) as duplicate:
                 api.handle("PATCH",f"/api/harvests/{result['id']}/decision",{},
                     {"decision":"rejected","note":"Trop tard"},{},

@@ -40,6 +40,20 @@ class BaseXDomainStore:
             node=db.get("harvests",int(harvest_id))
             return _attrs(node) if node is not None else None
 
+    def harvest_history(self, harvest_id):
+        with self._db() as db:
+            node=db.get("harvests",int(harvest_id))
+            if node is None:
+                return None
+            users={int(item.get("id")):_attrs(item) for item in db.find("users")}
+            events=[]
+            for entry in node.findall("history"):
+                event=_attrs(entry)
+                actor=users.get(event.get("actor_id"),{})
+                events.append({"status":event.get("status"),"note":event.get("note",""),
+                    "created_at":event.get("created_at"),"actor_name":actor.get("name")})
+            return events
+
     def decide_harvest(self, harvest_id, *, status, note, actor_id):
         now=datetime.now().astimezone().isoformat()
         with self._db() as db:
@@ -121,6 +135,13 @@ class BaseXDomainStore:
             for tour in db.find("tours", leadUserId=int(user_id), status="in_progress"):
                 if any(item.get("ref", "").isdigit() and int(item.get("ref")) in harvest_ids
                        for item in tour.findall("harvestRef")):
+                    return True
+            return False
+
+    def team_lead_has_harvest(self, user_id, harvest_id):
+        with self._db() as db:
+            for tour in db.find("tours", leadUserId=int(user_id)):
+                if any(ref.get("ref")==str(int(harvest_id)) for ref in tour.findall("harvestRef")):
                     return True
             return False
 

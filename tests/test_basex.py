@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import uuid
 import time
+from unittest.mock import patch
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -60,6 +61,17 @@ class BaseXStorageTests(unittest.TestCase):
         with BaseXDB(db_name=self.db_name) as db:
             self.assertEqual(db.next_id("users"), 1)
             self.assertEqual(db.next_id("users"), 2)
+
+    def test_database_initialize_uses_basex_without_creating_sqlite(self):
+        old_backend= config.STORAGE_BACKEND
+        config.STORAGE_BACKEND="basex"
+        try:
+            with patch("backend.basex_db.BaseXDB.initialize") as initialize_basex, \
+                    patch.object(sqlite_source,"connect",side_effect=AssertionError("SQLite must stay untouched")):
+                sqlite_source.initialize()
+            initialize_basex.assert_called_once_with()
+        finally:
+            config.STORAGE_BACKEND=old_backend
 
     def test_sequence_increment_and_document_put_share_one_update(self):
         user = ET.Element("user", {"name": "Nouveau", "email": "new@example.test",
@@ -819,16 +831,50 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(xml_service.validate_xml("tour",tour_export["xml"]).tag,"tourPlan")
             report_export=api.handle("POST","/api/xml/export/report",{}, {"period":"all"},{},actor,"")
             self.assertEqual(xml_service.validate_xml("report",report_export["xml"]).tag,"campaignReport")
+            consistency=api.handle("GET","/api/xml/consistency",{},{},{},actor,"")
+            self.assertEqual({item["kind"] for item in consistency},{"references","tour","report","harvest","alert"})
+            self.assertTrue(all(item["valide"] and item["identiques"] for item in consistency))
+            new_capacity=api.handle("POST","/api/capacities",{}, {"mill_name":"Pressoir test",
+                "capacity_kg":18000,"period_start":"2026-12-15","period_end":"2026-12-20"},{},actor,"")
+            self.assertEqual(len(api.handle("GET","/api/capacities",{},{},{},actor,"")),3)
+            self.assertGreater(new_capacity["id"],0)
             synced=api.handle("POST","/api/xml/sync/weather",{},{},{},actor,"")
             self.assertEqual((synced["kind"],synced["imported"]),("weather",1))
             with BaseXDB(db_name=self.db_name) as db:
                 self.assertEqual(len(db.find("weather_measurements")),2)
                 self.assertEqual(len(db.find("maturity_measurements")),1)
-                self.assertEqual(len(db.find("mills")),2)
+                self.assertEqual(len(db.find("mills")),3)
                 logs=db.find("xml_exchanges")
-                self.assertEqual(sum(node.get("status")=="success" for node in logs),12)
+                self.assertEqual(sum(node.get("status")=="success" for node in logs),15)
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_ai_conversations_and_history_use_basex_and_enforce_ownership(self):
+        old_backend, old_db, old_demo, old_key = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE, config.GEMINI_API_KEY
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        config.GEMINI_API_KEY="test-key-not-a-real-secret"
+        try:
+            farmer=BaseXIdentityStore().create_user(name="Farmer",email="farmer@example.test",
+                password_hash="h",salt="s",role="farmer")
+            actor={"id":farmer["id"],"role":"farmer"}
+            class FakeResponse:
+                def __enter__(self): return self
+                def __exit__(self,*args): return False
+                def read(self,size=-1):
+                    return json.dumps({"candidates":[{"content":{"parts":[{"text":"Réponse test."}]}}]}).encode()
+            with patch("backend.api.urllib.request.urlopen",return_value=FakeResponse()):
+                response=api.handle("POST","/api/help/chat",{}, {"message":"Bonjour"},{},actor,"")
+            self.assertEqual(response["answer"],"Réponse test.")
+            history=api.handle("GET","/api/help/history",{"conversation_id":[response["conversation_id"]]},{},{},actor,"")
+            self.assertEqual([item["role"] for item in history],["user","model"])
+            stranger=BaseXIdentityStore().create_user(name="Other",email="other@example.test",
+                password_hash="h",salt="s",role="farmer")
+            with self.assertRaises(api.APIError) as forbidden:
+                api.handle("GET","/api/help/history",{"conversation_id":[response["conversation_id"]]},{},{},
+                    {"id":stranger["id"],"role":"farmer"},"")
+            self.assertEqual(forbidden.exception.status,404)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE, config.GEMINI_API_KEY = old_backend, old_db, old_demo, old_key
 
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
@@ -853,6 +899,8 @@ class BaseXStorageTests(unittest.TestCase):
                            ("Verger démo", 34.73, 10.76, 2.5, "Chemlali", 120))
             legacy.execute("INSERT INTO plots(orchard_id,code,area_ha,variety,tree_count) VALUES(1,?,?,?,?)",
                            ("P1", 2.5, "Chemlali", 120))
+            legacy.execute("INSERT INTO ai_conversations(id,user_id) VALUES('conversation-1',1)")
+            legacy.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES('conversation-1','user','Question conservée')")
             legacy.commit()
             legacy.close()
             migrate(source, self.db_name)
@@ -864,5 +912,8 @@ class BaseXStorageTests(unittest.TestCase):
             plots = orchard.findall("./plots/plot")
             self.assertEqual(len(plots), 1, ET.tostring(orchard, encoding="unicode"))
             self.assertEqual(plots[0].get("number"), "P1")
+            messages=db.find("ai_messages",conversationId="conversation-1")
+            self.assertEqual(len(messages),1)
+            self.assertEqual(messages[0].findtext("content"),"Question conservée")
             self.assertEqual(plots[0].get("id"), "1")
             self.assertEqual(db.next_id("plots"), 2)

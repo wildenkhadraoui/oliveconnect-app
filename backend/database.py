@@ -167,6 +167,10 @@ def connect():
 
 
 def initialize():
+    if config.STORAGE_BACKEND == "basex":
+        from .basex_db import BaseXDB
+        BaseXDB.initialize()
+        return
     with connect() as db:
         db.executescript(SCHEMA)
         migrations = {

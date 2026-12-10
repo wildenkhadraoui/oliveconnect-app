@@ -1190,11 +1190,27 @@ def handle(method,path,query,body,headers,user,token):
         return {"id":did,"weight_kg":kg}
     if path=="/api/capacities" and method=="GET":
         need(user,"mill_manager","collection_manager","admin")
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                items=[]
+                for node in db.find("mills"):
+                    try: identifier=int(node.get("id"))
+                    except (TypeError,ValueError): identifier=None
+                    items.append({"id":identifier,"mill_name":node.get("millName", ""),
+                        "capacity_kg":float(node.get("capacityKg",0)),"period_start":node.get("periodStart"),
+                        "period_end":node.get("periodEnd"),"source":node.get("source","xml")})
+            return sorted(items,key=lambda item:item.get("period_start", ""),reverse=True)
         with database.connect() as db: return rows(db.execute("SELECT * FROM mill_capacities ORDER BY period_start DESC").fetchall())
     if path=="/api/capacities" and method=="POST":
         need(user,"mill_manager","admin"); name=txt(body,"mill_name",limit=140); kg=num(body,"capacity_kg",0,1e8)
         a=dte(body.get("period_start")); z=dte(body.get("period_end"))
         if z<a: raise APIError(400,"Période invalide.")
+        if config.STORAGE_BACKEND == "basex":
+            node=ET.Element("millCapacity",{"millName":name,"capacityKg":str(kg),
+                "periodStart":a,"periodEnd":z,"source":"manual"})
+            with BaseXDB() as db: identifier=db.put_next_id("mills",node)
+            security.audit(user["id"],"create","mill_capacity",identifier,name)
+            return {"id":identifier}
         with database.connect() as db:
             c=db.execute("INSERT INTO mill_capacities(mill_name,capacity_kg,period_start,period_end) VALUES(?,?,?,?)",(name,kg,a,z))
             return {"id":c.lastrowid}
@@ -1798,6 +1814,51 @@ def handle(method,path,query,body,headers,user,token):
             return {"filename":"campaign-report.xml","xml":xml}
     if path=="/api/xml/consistency" and method=="GET":
         need(user,"admin"); results=[]
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                total_h=len(db.find("harvests")); total_a=len(db.find("alerts"))
+                has_assigned_tour=any(node.findall("assignment") for node in db.find("tours"))
+                harvest_nodes=db.find("harvests"); alert_nodes=db.find("alerts")
+            for kind in ("references","tour","report","harvest","alert"):
+                try:
+                    if kind=="tour" and not has_assigned_tour:
+                        results.append({"kind":kind,"objets":0,"valide":True,"identiques":True,
+                            "message":"Aucune tournée affectée à vérifier."}); continue
+                    if kind in ("references","tour","report"):
+                        endpoint={"references":"/api/xml/export/resources","tour":"/api/xml/export/tours",
+                                  "report":"/api/xml/export/report"}[kind]
+                        payload=handle("POST",endpoint,query,{"period":"season"},headers,user,token)
+                        xml=payload["xml"]
+                        total=1
+                    else:
+                        nodes=harvest_nodes if kind=="harvest" else alert_nodes
+                        if not nodes:
+                            results.append({"kind":kind,"objets":0,"valide":True,"identiques":True,
+                                "message":"Aucun objet à vérifier."}); continue
+                        node=nodes[0]
+                        if kind=="harvest":
+                            root=xml_service.etree.Element("harvest",{"id":node.get("id"),
+                                "orchardRef":node.get("orchardId"),"type":node.get("harvestType"),
+                                "status":node.get("status"),"desiredDate":node.get("desiredDate"),
+                                "estimatedKg":node.get("estimatedKg"),"createdAt":node.get("createdAt")})
+                            total=total_h
+                        else:
+                            root=xml_service.etree.Element("orchardAlert",{"id":node.get("id"),
+                                "orchardRef":node.get("orchardId"),"type":node.get("type"),
+                                "status":node.get("status"),"description":node.get("description"),
+                                "latitude":node.get("latitude"),"longitude":node.get("longitude"),
+                                "createdAt":node.get("createdAt")})
+                            total=total_a
+                        xml=xml_service.serialiser(models.XMLObject.from_xml(root),kind)
+                    obj=xml_service.deserialiser(kind,xml)
+                    rebuilt=xml_service.serialiser(obj,kind)
+                    same=obj==xml_service.deserialiser(kind,rebuilt)
+                    results.append({"kind":kind,"objets":total,"valide":True,"identiques":same,
+                        "message":"Objet → XML XSD → objet."})
+                except Exception as exc:
+                    results.append({"kind":kind,"objets":0,"valide":False,"identiques":False,
+                        "message":str(exc)[:400]})
+            return results
         exporters={
             "references": lambda: handle("POST","/api/xml/export/resources",query,{},headers,user,token)["xml"],
             "tour": lambda: handle("POST","/api/xml/export/tours",query,{},headers,user,token)["xml"],
@@ -1855,17 +1916,44 @@ def handle(method,path,query,body,headers,user,token):
         msg=txt(body,"message",limit=3000)
         if not config.GEMINI_API_KEY: raise APIError(503,"Aide IA non configurée. Ajoutez GEMINI_API_KEY dans .env. L'aide écrite reste disponible.")
         cid=body.get("conversation_id") or uuid.uuid4().hex
-        with database.connect() as db:
-            r=db.execute("SELECT * FROM ai_conversations WHERE id=?",(cid,)).fetchone()
-            if r and (user and r["user_id"]!=user["id"] or not user and r["user_id"] is not None): raise APIError(404,"Conversation inconnue.")
-            if not r: db.execute("INSERT INTO ai_conversations(id,user_id) VALUES(?,?)",(cid,user["id"] if user else None))
-            db.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES(?,'user',?)",(cid,msg))
-            hist=rows(db.execute("SELECT role,content FROM ai_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 10",(cid,)).fetchall())[::-1]
-            context="Visiteur non connecté. L'inscription publique se fait depuis la page Inscription. Le visiteur peut choisir Agriculteur, Responsable de collecte, Chef d’équipe de récolte, Responsable logistique ou Responsable du pressoir. L’administrateur valide chaque demande; aucun compte ni accès n’est actif avant approbation. Le rôle Administrateur ne peut pas être choisi lors de l’inscription publique. Utilise ces règles exactes pour répondre aux questions sur la création de compte." if not user else f"Profil connecté : {security.ROLES.get(user['role'],'utilisateur')}."
-            if user and user["role"]=="farmer":
-                stats=db.execute("SELECT (SELECT COUNT(*) FROM orchards WHERE owner_id=?) orchards,(SELECT COUNT(*) FROM harvest_requests WHERE owner_id=? AND status='pending_review') requests,(SELECT COUNT(*) FROM alerts WHERE owner_id=? AND status<>'treated') alerts",(user["id"],user["id"],user["id"])).fetchone()
-                context+=f" Vue privée résumée : {stats['orchards']} vergers, {stats['requests']} demandes à traiter, {stats['alerts']} alertes actives."
-            contents=[{"role":"model" if x["role"]=="model" else "user","parts":[{"text":x["content"][:3000]}]} for x in hist]
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                conversation=db.get("ai_conversations",cid)
+                if conversation is not None and (user and conversation.get("userId")!=str(user["id"]) or not user and conversation.get("userId") is not None):
+                    raise APIError(404,"Conversation inconnue.")
+                if conversation is None:
+                    attrs={"id":cid,"createdAt":datetime.now().astimezone().isoformat(),
+                           "updatedAt":datetime.now().astimezone().isoformat()}
+                    if user: attrs["userId"]=str(user["id"])
+                    conversation=ET.Element("aiConversation",attrs)
+                user_message=ET.Element("aiMessage",{"conversationId":cid,"role":"user",
+                    "createdAt":datetime.now().astimezone().isoformat()})
+                ET.SubElement(user_message,"content").text=msg
+                db.put_next_id("ai_messages",user_message)
+                message_nodes=db.find("ai_messages",conversationId=cid)
+                message_nodes.sort(key=lambda node:int(node.get("id","0")))
+                hist=[{"role":node.get("role","user"),"content":node.findtext("content","")}
+                      for node in message_nodes[-10:]]
+                context="Visiteur non connecté. L'inscription publique se fait depuis la page Inscription. Le visiteur peut choisir Agriculteur, Responsable de collecte, Chef d’équipe de récolte, Responsable logistique ou Responsable du pressoir. L’administrateur valide chaque demande; aucun compte ni accès n’est actif avant approbation. Le rôle Administrateur ne peut pas être choisi lors de l’inscription publique. Utilise ces règles exactes pour répondre aux questions sur la création de compte." if not user else f"Profil connecté : {security.ROLES.get(user['role'],'utilisateur')}."
+                if user and user["role"]=="farmer":
+                    orchard_count=len(db.find("orchards",ownerId=user["id"]))
+                    request_count=sum(node.get("ownerId")==str(user["id"]) and node.get("status")=="pending_review" for node in db.find("harvests"))
+                    alert_count=sum(node.get("ownerId")==str(user["id"]) and node.get("status")!="treated" for node in db.find("alerts"))
+                    context+=f" Vue privée résumée : {orchard_count} vergers, {request_count} demandes à traiter, {alert_count} alertes actives."
+                conversation.set("updatedAt",datetime.now().astimezone().isoformat())
+                db.put("ai_conversations",cid,conversation)
+        else:
+            with database.connect() as db:
+                r=db.execute("SELECT * FROM ai_conversations WHERE id=?",(cid,)).fetchone()
+                if r and (user and r["user_id"]!=user["id"] or not user and r["user_id"] is not None): raise APIError(404,"Conversation inconnue.")
+                if not r: db.execute("INSERT INTO ai_conversations(id,user_id) VALUES(?,?)",(cid,user["id"] if user else None))
+                db.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES(?,'user',?)",(cid,msg))
+                hist=rows(db.execute("SELECT role,content FROM ai_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 10",(cid,)).fetchall())[::-1]
+                context="Visiteur non connecté. L'inscription publique se fait depuis la page Inscription. Le visiteur peut choisir Agriculteur, Responsable de collecte, Chef d’équipe de récolte, Responsable logistique ou Responsable du pressoir. L’administrateur valide chaque demande; aucun compte ni accès n’est actif avant approbation. Le rôle Administrateur ne peut pas être choisi lors de l’inscription publique. Utilise ces règles exactes pour répondre aux questions sur la création de compte." if not user else f"Profil connecté : {security.ROLES.get(user['role'],'utilisateur')}."
+                if user and user["role"]=="farmer":
+                    stats=db.execute("SELECT (SELECT COUNT(*) FROM orchards WHERE owner_id=?) orchards,(SELECT COUNT(*) FROM harvest_requests WHERE owner_id=? AND status='pending_review') requests,(SELECT COUNT(*) FROM alerts WHERE owner_id=? AND status<>'treated') alerts",(user["id"],user["id"],user["id"])).fetchone()
+                    context+=f" Vue privée résumée : {stats['orchards']} vergers, {stats['requests']} demandes à traiter, {stats['alerts']} alertes actives."
+        contents=[{"role":"model" if x["role"]=="model" else "user","parts":[{"text":x["content"][:3000]}]} for x in hist]
         req=urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent",
             data=json.dumps({"systemInstruction":{"parts":[{"text":"Assistant d'aide OliveConnect. Réponds en français, explique le produit, n'invente pas de faits et n'effectue pas d'actions. Ne demande pas de secrets. Contexte autorisé : "+context}]},
                              "contents":contents,"generationConfig":{"temperature":0.3,"maxOutputTokens":700,
@@ -1902,13 +1990,33 @@ def handle(method,path,query,body,headers,user,token):
             raise
         except Exception:
             raise APIError(503,"Réponse Gemini invalide ou indisponible. Consultez les pages d’aide écrite.")
-        with database.connect() as db:
-            db.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES(?,'model',?)",(cid,answer[:6000]))
-            db.execute("UPDATE ai_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?",(cid,))
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                conversation=db.get("ai_conversations",cid)
+                if conversation is not None:
+                    conversation.set("updatedAt",datetime.now().astimezone().isoformat())
+                    db.put("ai_conversations",cid,conversation)
+                response_message=ET.Element("aiMessage",{"conversationId":cid,"role":"model",
+                    "createdAt":datetime.now().astimezone().isoformat()})
+                ET.SubElement(response_message,"content").text=answer[:6000]
+                db.put_next_id("ai_messages",response_message)
+        else:
+            with database.connect() as db:
+                db.execute("INSERT INTO ai_messages(conversation_id,role,content) VALUES(?,'model',?)",(cid,answer[:6000]))
+                db.execute("UPDATE ai_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?",(cid,))
         return {"conversation_id":cid,"answer":answer}
     if path=="/api/help/history" and method=="GET":
         cid=query.get("conversation_id",[""])[0]
         if not cid: return []
+        if config.STORAGE_BACKEND == "basex":
+            with BaseXDB() as db:
+                conversation=db.get("ai_conversations",cid)
+                if conversation is None or user and conversation.get("userId")!=str(user["id"]) or not user and conversation.get("userId") is not None:
+                    raise APIError(404,"Conversation inconnue.")
+                message_nodes=db.find("ai_messages",conversationId=cid)
+                message_nodes.sort(key=lambda node:int(node.get("id","0")))
+                return [{"role":node.get("role","user"),"content":node.findtext("content",""),
+                         "created_at":node.get("createdAt")} for node in message_nodes]
         with database.connect() as db:
             r=db.execute("SELECT * FROM ai_conversations WHERE id=?",(cid,)).fetchone()
             if not r or user and r["user_id"]!=user["id"] or not user and r["user_id"] is not None: raise APIError(404,"Conversation inconnue.")

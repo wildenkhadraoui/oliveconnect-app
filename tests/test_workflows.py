@@ -20,10 +20,12 @@ class WorkflowTests(unittest.TestCase):
         self.old_key = config.GEMINI_API_KEY
         self.old_model = config.GEMINI_MODEL
         self.old_demo = config.DEMO_MODE
+        self.old_storage = config.STORAGE_BACKEND
         config.DB_PATH = Path(self.temp.name) / "oliveconnect-test.sqlite3"
         config.GEMINI_API_KEY = ""
         config.GEMINI_MODEL = "gemini-3.7-flash"
         config.DEMO_MODE = False
+        config.STORAGE_BACKEND = "sqlite"
         database.initialize()
         self.users = {}
         for role in ("farmer", "farmer2", "collection_manager", "team_lead",
@@ -36,6 +38,7 @@ class WorkflowTests(unittest.TestCase):
         config.GEMINI_API_KEY = self.old_key
         config.GEMINI_MODEL = self.old_model
         config.DEMO_MODE = self.old_demo
+        config.STORAGE_BACKEND = self.old_storage
         self.temp.cleanup()
 
     def add_user(self, suffix, role):

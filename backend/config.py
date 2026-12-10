@@ -33,9 +33,8 @@ if not BASEX_PATH.is_absolute():
 BASEX_PATH = BASEX_PATH.resolve()
 BASEX_INSTALL_DIR = Path(os.environ.get("BASEX_INSTALL_DIR", r"C:\basex"))
 DB_PATH = Path(os.environ.get("OLIVECONNECT_DB", DATA_DIR / "oliveconnect.sqlite3"))
-# Bascule à `basex` seulement après le portage de toutes les routes métier.
-# La migration en cours permet déjà de tester l'identité indépendamment.
-STORAGE_BACKEND = os.environ.get("STORAGE_BACKEND", "sqlite").strip().lower()
+# BaseX est le stockage actif; SQLite reste disponible comme source de migration et pour les tests historiques.
+STORAGE_BACKEND = os.environ.get("STORAGE_BACKEND", "basex").strip().lower()
 if STORAGE_BACKEND not in {"sqlite", "basex"}:
     raise RuntimeError("STORAGE_BACKEND doit valoir sqlite ou basex.")
 HOST = os.environ.get("HOST", "127.0.0.1")

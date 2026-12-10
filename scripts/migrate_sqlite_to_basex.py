@@ -185,6 +185,12 @@ def build_documents(db):
             ET.SubElement(conversation, "message", attrs(dict(message)))
         docs["ai_conversations"].append((row["id"], conversation))
 
+    for row in source["ai_messages"]:
+        message=ET.Element("aiMessage",{"conversationId":str(row["conversation_id"]),
+            "role":row["role"],"createdAt":str(row["created_at"])})
+        ET.SubElement(message,"content").text=row["content"]
+        docs["ai_messages"].append((row["id"],message))
+
     settings_rows = source["settings"]
     settings_element = ET.Element("settings")
     for row in settings_rows:
@@ -224,6 +230,7 @@ def migrate(source_path=None, db_name=None):
         sequences = base.get("meta", "sequences")
         maxima = {collection: max([int(row[key]) for row in source[collection] if str(row[key]).isdigit()] or [0]) + 1
                   for collection, (_table, key) in TABLES.items() if collection in source}
+        maxima["ai_messages"] = max([int(row["id"]) for row in source["ai_messages"] if str(row["id"]).isdigit()] or [0]) + 1
         maxima["plots"] = max([int(row["id"]) for row in source["plots"] if str(row["id"]).isdigit()] or [0]) + 1
         for item in sequences.findall("seq"):
             if item.get("name") in maxima:

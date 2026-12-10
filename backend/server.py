@@ -4,6 +4,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 import json, mimetypes, os
 import threading
 from . import api, config, database, security
+from .basex_identity import BaseXIdentityStore
 
 MAX_BODY = 2_100_000
 _SYNC_STOP = threading.Event()
@@ -14,8 +15,12 @@ def _sync_periodically():
     def cycle():
         for endpoint, kind in (("/api/xml/sync/weather","weather"),("/api/xml/sync/maturity","maturity"),("/api/xml/sync/mill-capacity","capacity")):
             try:
-                with database.connect() as db:
-                    row=db.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+                if config.STORAGE_BACKEND == "basex":
+                    row=next((item for item in BaseXIdentityStore().users()
+                              if item["role"]=="admin" and item["active"]),None)
+                else:
+                    with database.connect() as db:
+                        row=db.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
                 system_user={"id":row["id"] if row else None,"role":"admin"}
                 api.handle("POST",endpoint,{}, {}, {},system_user,"")
             except Exception as exc:
@@ -23,9 +28,13 @@ def _sync_periodically():
     cycle()
     while not _SYNC_STOP.is_set():
         try:
-            with database.connect() as db:
-                row=db.execute("SELECT value FROM settings WHERE key='import_frequency_minutes'").fetchone()
-            minutes=max(1,int(float(row["value"]))) if row else 30
+            if config.STORAGE_BACKEND == "basex":
+                settings=BaseXIdentityStore().settings()
+                minutes=max(1,int(float(settings.get("import_frequency_minutes",30))))
+            else:
+                with database.connect() as db:
+                    row=db.execute("SELECT value FROM settings WHERE key='import_frequency_minutes'").fetchone()
+                minutes=max(1,int(float(row["value"]))) if row else 30
         except Exception:
             minutes=30
         if _SYNC_STOP.wait(minutes*60): break

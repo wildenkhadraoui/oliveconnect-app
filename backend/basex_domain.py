@@ -1,0 +1,126 @@
+"""Lectures BaseX qui assemblent les documents XML en vues métier de l'API."""
+from .basex_db import BaseXDB
+from .basex_identity import _attrs
+
+
+class BaseXDomainStore:
+    """Requêtes de lecture composées en XQuery et assemblées en objets API."""
+
+    def __init__(self, database=None):
+        self.database = database
+
+    def _db(self):
+        return self.database if self.database is not None else BaseXDB()
+
+    def orchard_ids(self):
+        with self._db() as db:
+            return sorted(int(node.get("id")) for node in db.find("orchards"))
+
+    def orchards_owned_by(self, user_id):
+        with self._db() as db:
+            return [self._orchard(node) for node in db.find("orchards", ownerId=int(user_id))]
+
+    def visible_orchards(self, user):
+        """Construit la carte avec maturité, parcelles et récolte la plus récente."""
+        with self._db() as db:
+            orchards = [_attrs(node) | {"_node": node} for node in db.find("orchards")]
+            users = {int(item.get("id")): _attrs(item) for item in db.find("users")}
+            varieties = {item.get("name", "").casefold(): _attrs(item)
+                         for item in db.find("varieties")}
+            maturities = [_attrs(item) for item in db.find("maturity_measurements")]
+            weather = [_attrs(item) for item in db.find("weather_measurements")]
+            harvests = [_attrs(item) | {"_node": item} for item in db.find("harvests")]
+            tours = [_attrs(item) | {"_node": item} for item in db.find("tours")]
+            settings = db.get("settings", "settings")
+
+        try:
+            setting = next(item.get("value") for item in settings.findall("setting")
+                           if item.get("key") == "maturity_threshold")
+            default_optimal = float(setting)
+        except (AttributeError, StopIteration, TypeError, ValueError):
+            default_optimal = .72
+
+        if user is None:
+            orchards = [item for item in orchards if item.get("publicly_visible")]
+        elif user["role"] == "farmer":
+            orchards = [item for item in orchards
+                        if item.get("owner_id") == user["id"] or item.get("publicly_visible")]
+
+        weather_role = bool(user and user["role"] in
+                            ("farmer", "collection_manager", "team_lead", "admin"))
+        public_fields = {"id", "name", "latitude", "longitude", "area_ha", "variety", "status",
+                         "maturity_score", "maturity_optimal", "maturity_uses_variety_optimum",
+                         "maturity_observed_at", "harvest_status", "harvest_date", "plot_count",
+                         "plot_area_ha", "plots"}
+        result = []
+        for orchard in orchards:
+            node = orchard.pop("_node")
+            orchard_id = orchard["id"]
+            owner = users.get(orchard.get("owner_id"), {})
+            orchard["owner_name"] = owner.get("name", "")
+
+            recent_measurements = [item for item in maturities if item.get("orchard_id") == orchard_id]
+            recent_measurements.sort(key=lambda item: (item.get("observed_at", ""), item.get("id", 0)), reverse=True)
+            if recent_measurements:
+                orchard["maturity_score"] = recent_measurements[0].get("score")
+                orchard["maturity_observed_at"] = recent_measurements[0].get("observed_at")
+            variety = varieties.get(str(orchard.get("variety", "")).casefold())
+            orchard["maturity_optimal"] = variety.get("optimal_maturity") if variety else default_optimal
+            orchard["maturity_uses_variety_optimum"] = bool(variety)
+
+            related_harvests = [item for item in harvests
+                                if item.get("orchard_id") == orchard_id and item.get("status") != "cancelled"]
+            related_harvests.sort(key=lambda item: (item.get("updated_at", ""), item.get("id", 0)), reverse=True)
+            current_harvest = related_harvests[0] if related_harvests else None
+            orchard["harvest_status"] = current_harvest.get("status") if current_harvest else "not_scheduled"
+            orchard["harvest_date"] = current_harvest.get("desired_date") if current_harvest else None
+
+            plot_container = node.find("plots")
+            plot_nodes = plot_container.findall("plot") if plot_container is not None else []
+            orchard["plot_count"] = len(plot_nodes)
+            orchard["plot_area_ha"] = sum(float(plot.get("areaHa", 0)) for plot in plot_nodes)
+            orchard["plots"] = [self._plot(plot) for plot in plot_nodes]
+
+            orchard["can_update_status"] = bool(user and user["role"] == "team_lead" and any(
+                tour.get("lead_user_id") == user["id"] and tour.get("status") == "in_progress"
+                and any(harvest.get("id") in self._harvest_refs(tour["_node"])
+                        and harvest.get("orchard_id") == orchard_id for harvest in harvests)
+                for tour in tours))
+            if weather_role:
+                observations = [item for item in weather if item.get("orchard_id") == orchard_id]
+                observations.sort(key=lambda item: (item.get("observed_at", ""), item.get("id", 0)), reverse=True)
+                latest = observations[0] if observations else {}
+                orchard["weather_rain_mm"] = latest.get("rain_mm")
+                orchard["weather_temperature_c"] = latest.get("temperature_c")
+                orchard["weather_observed_at"] = latest.get("observed_at")
+
+            is_mine = bool(user and user["role"] == "farmer" and orchard.get("owner_id") == user["id"])
+            orchard["is_mine"] = is_mine
+            orchard.pop("owner_email", None)
+            if user is None or (user["role"] == "farmer" and not is_mine):
+                orchard = {key: value for key, value in orchard.items() if key in public_fields}
+            else:
+                orchard.pop("owner_id", None)
+            result.append(orchard)
+        return sorted(result, key=lambda item: item.get("name", "").casefold())
+
+    @staticmethod
+    def _orchard(node):
+        orchard = _attrs(node)
+        return {key: orchard.get(key) for key in (
+            "id", "name", "latitude", "longitude", "area_ha", "variety", "tree_count",
+            "status", "maturity_score", "publicly_visible")}
+
+    @staticmethod
+    def _plot(node):
+        boundary = node.find("boundary")
+        points = [] if boundary is None else [
+            {"latitude": float(point.get("latitude")), "longitude": float(point.get("longitude"))}
+            for point in boundary.findall("point")]
+        return {"id": None, "code": node.get("number"), "area_ha": float(node.get("areaHa", 0)),
+                "variety": node.get("variety"), "tree_count": int(node.get("treeCount", 0)),
+                "boundary": points}
+
+    @staticmethod
+    def _harvest_refs(tour):
+        return {int(item.get("ref")) for item in tour.findall("harvestRef") if item.get("ref", "").isdigit()}

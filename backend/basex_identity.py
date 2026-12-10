@@ -4,6 +4,7 @@ Cette première tranche remplace les opérations d'identité SQL par des documen
 XML. Les fonctions restent isolées tant que toutes les routes n'ont pas migré.
 """
 from datetime import datetime
+import re
 from xml.etree import ElementTree as ET
 
 from .basex_db import BaseXDB
@@ -11,19 +12,23 @@ from .basex_db import BaseXDB
 
 def _attrs(element):
     """Expose les attributs XML avec les noms Python utilisés par l'API."""
-    aliases = {
-        "passwordHash": "password_hash", "failedAttempts": "failed_attempts",
-        "lockedUntil": "locked_until", "createdAt": "created_at",
-        "userId": "user_id", "csrfToken": "csrf_token", "expiresAt": "expires_at",
-        "orchardSummary": "orchard_summary", "reviewedBy": "reviewed_by",
-        "reviewedAt": "reviewed_at", "readAt": "read_at",
-    }
-    result = {aliases.get(key, key): value for key, value in element.attrib.items()}
-    for key in ("id", "user_id", "failed_attempts"):
+    result = {re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower(): value
+              for key, value in element.attrib.items()}
+    for key in ("id", "user_id", "owner_id", "orchard_id", "tour_id", "harvest_id",
+                "resource_id", "reviewed_by", "failed_attempts", "tree_count", "quantity",
+                "harvest_count", "plot_count"):
         if key in result:
-            result[key] = int(result[key])
-    if "active" in result:
-        result["active"] = result["active"] == "true"
+            try: result[key] = int(result[key])
+            except (TypeError, ValueError): pass
+    for key in ("active", "publicly_visible"):
+        if key in result:
+            result[key] = result[key] == "true"
+    for key in ("area_ha", "latitude", "longitude", "maturity_score", "optimal_maturity",
+                "estimated_kg", "capacity_kg", "quantity_kg", "score", "rain_mm",
+                "temperature_c", "weight_kg", "value"):
+        if key in result:
+            try: result[key] = float(result[key])
+            except (TypeError, ValueError): pass
     return result
 
 

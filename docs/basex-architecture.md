@@ -41,6 +41,8 @@ BaseX protège les mises à jour d'une même requête comme une transaction. Les
 
 Les routes de connexion/déconnexion, d'administration des comptes (création, rôle, activation), des paramètres, des demandes d'inscription et de leur validation par l'administrateur ont maintenant une branche BaseX. Les notifications personnelles sont aussi filtrées par utilisateur, marquées comme lues et purgées selon la durée de conservation configurée. Les scénarios BaseX correspondants créent leurs propres bases temporaires et vérifient l'activation après approbation, le verrouillage après échecs, la révocation des sessions lors d'un changement de rôle ou d'état, l'enregistrement des paramètres et la confidentialité des notifications.
 
+La lecture de `/api/map`, de `/api/orchards` et de `/api/orchards/mine` lit les vergers et les documents liés dans BaseX. Les réponses gardent les champs attendus par la carte : propriétaire masqué au public, maturité mesurée, optimum de variété, état de récolte, parcelles et contours. Le test vérifie aussi qu'un agriculteur ne voit pas les vergers privés d'un autre compte.
+
 ## Commandes de diagnostic
 
 ```powershell

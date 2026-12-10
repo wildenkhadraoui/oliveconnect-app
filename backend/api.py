@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from . import config, database, security, xml_service, simulators, models
 from .basex_identity import BaseXIdentityStore
+from .basex_domain import BaseXDomainStore
 
 
 def _gemini_ssl_context():
@@ -92,6 +93,8 @@ def orchard(db,oid,u):
     if not r or (u["role"]=="farmer" and r["owner_id"]!=u["id"]): raise APIError(404,"Verger introuvable.")
     return r
 def visible_orchards(u):
+    if config.STORAGE_BACKEND == "basex":
+        return BaseXDomainStore().visible_orchards(u)
     with database.connect() as db:
         q="""SELECT o.id,o.owner_id,o.name,o.latitude,o.longitude,o.area_ha,o.variety,o.status,o.maturity_score,
                     o.publicly_visible,u.name AS owner_name
@@ -270,7 +273,10 @@ def handle(method,path,query,body,headers,user,token):
     if path in ("/api/external/weather","/api/external/maturity","/api/external/mill-capacity") and method=="GET":
         need(user,"admin","collection_manager","mill_manager")
         if path.endswith("mill-capacity"): return XMLResponse(simulators.PressoirSimule.generer_xml())
-        with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
+        if config.STORAGE_BACKEND == "basex":
+            vergers=[{"id":identifier} for identifier in BaseXDomainStore().orchard_ids()]
+        else:
+            with database.connect() as db: vergers=db.execute("SELECT id FROM orchards ORDER BY id").fetchall()
         maker=simulators.StationMeteoSimulee if path.endswith("weather") else simulators.CapteurMaturiteSimule
         return XMLResponse(maker.generer_xml(vergers))
     if path=="/api/auth/login" and method=="POST":
@@ -364,6 +370,8 @@ def handle(method,path,query,body,headers,user,token):
         return {"alert_types":[x for x in choices if x in ("maturité optimale","pluie","ravageurs","autre")]}
     if path=="/api/orchards/mine" and method=="GET":
         need(user,"farmer")
+        if config.STORAGE_BACKEND == "basex":
+            return BaseXDomainStore().orchards_owned_by(user["id"])
         with database.connect() as db:
             return rows(db.execute("SELECT id,name,latitude,longitude,area_ha,variety,tree_count,status,maturity_score,publicly_visible FROM orchards WHERE owner_id=? ORDER BY name",(user["id"],)).fetchall())
     if path in ("/api/map","/api/orchards") and method=="GET": return visible_orchards(user)

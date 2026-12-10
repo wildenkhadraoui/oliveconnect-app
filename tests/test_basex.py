@@ -271,6 +271,55 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_map_route_assembles_public_orchards_and_maturity_from_basex(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            owner = BaseXIdentityStore().create_user(name="Owner", email="owner@example.test",
+                password_hash="h", salt="s", role="farmer")
+            other = BaseXIdentityStore().create_user(name="Other", email="other@example.test",
+                password_hash="h", salt="s", role="farmer")
+            with BaseXDB(db_name=self.db_name) as db:
+                db.put("varieties", "Chemlali", ET.Element("variety", {
+                    "name": "Chemlali", "optimalMaturity": "0.84"}))
+                for oid, user, name, public in ((1, owner, "Public Grove", "true"),
+                                                (2, other, "Private Grove", "false")):
+                    orchard = ET.Element("orchard", {
+                        "id": str(oid), "ownerId": str(user["id"]), "ownerEmail": user["email"],
+                        "name": name, "latitude": "34.73", "longitude": "10.76",
+                        "areaHa": "2.5", "variety": "Chemlali", "treeCount": "120",
+                        "status": "available", "publiclyVisible": public,
+                    })
+                    plots = ET.SubElement(orchard, "plots")
+                    plot = ET.SubElement(plots, "plot", {"number": "P1", "areaHa": "2.5",
+                        "variety": "Chemlali", "treeCount": "120"})
+                    boundary = ET.SubElement(plot, "boundary")
+                    for lat, lon in ((34.7,10.7),(34.8,10.7),(34.8,10.8)):
+                        ET.SubElement(boundary, "point", {"latitude": str(lat), "longitude": str(lon)})
+                    db.put("orchards", oid, orchard)
+                db.put("maturity_measurements", 1, ET.Element("maturityMeasurement", {
+                    "id": "1", "orchardId": "1", "score": "0.91",
+                    "observedAt": "2026-12-10T08:00:00Z", "source": "test"}))
+                db.put("harvests", 1, ET.Element("harvest", {
+                    "id": "1", "orchardId": "1", "ownerId": str(owner["id"]),
+                    "harvestType": "planned", "desiredDate": "2026-12-20", "estimatedKg": "500",
+                    "status": "scheduled", "updatedAt": "2026-12-10T08:00:00Z"}))
+
+            visitor_map = api.handle("GET", "/api/map", {}, {}, {}, None, "")
+            self.assertEqual([item["name"] for item in visitor_map], ["Public Grove"])
+            self.assertNotIn("owner_email", visitor_map[0])
+            self.assertEqual(visitor_map[0]["maturity_score"], .91)
+            self.assertEqual(visitor_map[0]["maturity_optimal"], .84)
+            self.assertEqual(visitor_map[0]["harvest_status"], "scheduled")
+            self.assertEqual(visitor_map[0]["plots"][0]["boundary"][0], {"latitude":34.7,"longitude":10.7})
+
+            owner_map = api.handle("GET", "/api/orchards", {}, {}, {},
+                                   {"id": other["id"], "role": "farmer"}, "")
+            self.assertEqual({item["name"] for item in owner_map}, {"Public Grove", "Private Grove"})
+            self.assertTrue(next(item for item in owner_map if item["name"]=="Private Grove")["is_mine"])
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

@@ -190,6 +190,10 @@ def alerts(u):
         return result
 def tours(u):
     need(u)
+    if config.STORAGE_BACKEND == "basex":
+        if u["role"] not in ("farmer","team_lead","collection_manager","admin","logistics_manager","mill_manager"):
+            need(u,"collection_manager","admin","logistics_manager","mill_manager")
+        return BaseXDomainStore().tours_for_user(u)
     with database.connect() as db:
         q="""SELECT t.*,l.name lead_name,COUNT(DISTINCT th.harvest_id) harvest_count
              FROM tours t LEFT JOIN users l ON l.id=t.lead_user_id LEFT JOIN tour_harvests th ON th.tour_id=t.id"""
@@ -712,12 +716,24 @@ def handle(method,path,query,body,headers,user,token):
                 LEFT JOIN users u ON u.id=ah.actor_id WHERE ah.alert_id=? ORDER BY ah.id""",(aid,)).fetchall())
     if path=="/api/maturity/check" and method=="POST":
         need(user,"collection_manager","admin"); ids=[int(x) for x in body.get("harvest_ids",[])]
+        if config.STORAGE_BACKEND == "basex": return {"issues":BaseXDomainStore().maturity_issues(ids)}
         with database.connect() as db: return {"issues":maturity_issues(db,ids)}
     if path=="/api/tours" and method=="GET": return tours(user)
     if path=="/api/tours" and method=="POST":
         need(user,"collection_manager","admin"); ids=[int(x) for x in body.get("harvest_ids",[])]
         if not ids or len(ids)!=len(set(ids)): raise APIError(400,"Sélectionnez des demandes distinctes.")
         day=dte(body.get("scheduled_date"),"scheduled_date",True)
+        if config.STORAGE_BACKEND == "basex":
+            lead=body.get("lead_user_id") or None
+            try: lead=int(lead) if lead is not None else None
+            except (TypeError,ValueError): raise APIError(400,"Chef d'équipe invalide.")
+            result=BaseXDomainStore().create_tour(harvest_ids=ids,scheduled_date=day,lead_user_id=lead,
+                manager_id=user["id"],notes=str(body.get("notes", ""))[:800],
+                maturity_override=bool(body.get("maturity_override")))
+            if result.get("error")=="harvests": raise APIError(409,"Seules les demandes validées sont planifiables.")
+            if result.get("error")=="lead": raise APIError(400,"Chef d'équipe invalide.")
+            if result.get("error")=="maturity": raise APIError(409,"Maturité insuffisante.",result.get("issues"))
+            return result
         with database.connect() as db:
             marks=",".join("?" for _ in ids)
             hs=db.execute(f"SELECT * FROM harvest_requests WHERE id IN ({marks})",ids).fetchall()
@@ -1271,10 +1287,10 @@ def handle(method,path,query,body,headers,user,token):
             harvests_el=xml_service.etree.SubElement(root,"harvests")
             resources_el=xml_service.etree.SubElement(root,"resources")
             tours_el=xml_service.etree.SubElement(root,"tours")
-            tours=db.execute("SELECT t.* FROM tours t WHERE EXISTS(SELECT 1 FROM assignments a WHERE a.tour_id=t.id) ORDER BY t.scheduled_date,t.id").fetchall()
+            tour_rows=db.execute("SELECT t.* FROM tours t WHERE EXISTS(SELECT 1 FROM assignments a WHERE a.tour_id=t.id) ORDER BY t.scheduled_date,t.id").fetchall()
             total=db.execute("SELECT COUNT(*) FROM tours").fetchone()[0]
-            skipped=total-len(tours); orchards={}; harvest_xml_by_id={}; resources={}
-            for t in tours:
+            skipped=total-len(tour_rows); orchards={}; harvest_xml_by_id={}; resources={}
+            for t in tour_rows:
                 refs=[]
                 harvest_db_rows=db.execute("SELECT h.*,o.id oid,o.name orchard_name,o.owner_id,o.latitude,o.longitude,o.area_ha,o.variety,o.tree_count,o.status orchard_status,o.publicly_visible,u.email FROM tour_harvests th JOIN harvest_requests h ON h.id=th.harvest_id JOIN orchards o ON o.id=h.orchard_id JOIN users u ON u.id=o.owner_id WHERE th.tour_id=?",(t["id"],)).fetchall()
                 for h in harvest_db_rows:
@@ -1300,7 +1316,7 @@ def handle(method,path,query,body,headers,user,token):
             for code,(kind,attrs) in resources.items(): xml_service.etree.SubElement(resources_el,kind,attrs)
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")
             except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
-            message=f"{len(tours)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
+            message=f"{len(tour_rows)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
             db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('export','tour','tour-export.xml','success',?,?,?)",(message,user["id"],xml))
             audit(db,user,"export","tour",None,message)
             return {"filename":"tour-export.xml","xml":xml,"message":message}

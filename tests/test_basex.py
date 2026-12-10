@@ -517,6 +517,49 @@ class BaseXStorageTests(unittest.TestCase):
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 
+    def test_tour_listing_planning_and_maturity_override_use_basex(self):
+        from datetime import date, timedelta
+
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store=BaseXIdentityStore()
+            farmer=store.create_user(name="Farmer",email="farmer@example.test",password_hash="h",salt="s",role="farmer")
+            manager=store.create_user(name="Manager",email="manager@example.test",password_hash="h",salt="s",role="collection_manager")
+            lead=store.create_user(name="Lead",email="lead@example.test",password_hash="h",salt="s",role="team_lead")
+            outsider=store.create_user(name="Outsider",email="outsider@example.test",password_hash="h",salt="s",role="farmer")
+            orchard=BaseXDomainStore().create_orchard(owner_id=farmer["id"],owner_email=farmer["email"],
+                name="Tour Grove",latitude=34.7,longitude=10.7,area_ha=1.5,variety="Chemlali",
+                tree_count=50,publicly_visible=False)
+            manager_actor={"id":manager["id"],"role":"collection_manager"}
+            farmer_actor={"id":farmer["id"],"role":"farmer"}
+            harvest=api.handle("POST","/api/harvests",{}, {"orchard_id":orchard["id"],
+                "harvest_type":"planned","desired_date":(date.today()+timedelta(days=5)).isoformat(),
+                "estimated_kg":500},{},farmer_actor,"")
+            api.handle("PATCH",f"/api/harvests/{harvest['id']}/decision",{},
+                {"decision":"approved","note":"Prête"},{},manager_actor,"")
+            issue=api.handle("POST","/api/maturity/check",{}, {"harvest_ids":[harvest["id"]]}, {},manager_actor,"")
+            self.assertEqual(issue["issues"][0]["harvest_id"],harvest["id"])
+            schedule={"harvest_ids":[harvest["id"]],"scheduled_date":(date.today()+timedelta(days=8)).isoformat(),
+                "lead_user_id":lead["id"],"notes":"Équipe nord"}
+            with self.assertRaises(api.APIError) as blocked:
+                api.handle("POST","/api/tours",{},schedule,{},manager_actor,"")
+            self.assertEqual(blocked.exception.status,409)
+            schedule["maturity_override"]=True
+            tour=api.handle("POST","/api/tours",{},schedule,{},manager_actor,"")
+            self.assertEqual(tour["harvest_ids"],[harvest["id"]])
+            self.assertEqual(tour["maturity_warnings"][0]["harvest_id"],harvest["id"])
+            self.assertEqual(api.handle("GET","/api/tours",{},{},{},manager_actor,"")[0]["harvest_count"],1)
+            self.assertEqual(api.handle("GET","/api/tours",{},{},{},farmer_actor,"")[0]["id"],tour["id"])
+            self.assertEqual(api.handle("GET","/api/tours",{},{},{},
+                {"id":outsider["id"],"role":"farmer"},""),[])
+            self.assertEqual(BaseXDomainStore().harvest_by_id(harvest["id"])["status"],"scheduled")
+            with BaseXDB(db_name=self.db_name) as db:
+                self.assertEqual(len(db.find("notifications",userId=farmer["id"])),2)
+                self.assertEqual(len(db.find("audit",action="plan")),1)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
     def test_user_values_are_bound_and_xml_escaped(self):
         unusual = 'Nom "] | db:drop("oliveconnect_test_fake") | "'
         user = ET.Element("user", {"id": "77", "name": unusual,

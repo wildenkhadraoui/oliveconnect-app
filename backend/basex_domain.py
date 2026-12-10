@@ -1,7 +1,7 @@
 """Lectures BaseX qui assemblent les documents XML en vues métier de l'API."""
 from .basex_db import BaseXDB
-from .basex_identity import _attrs
-from datetime import datetime
+from .basex_identity import BaseXIdentityStore, _attrs
+from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 
 
@@ -106,6 +106,89 @@ class BaseXDomainStore:
                 "note":action[:800],"createdAt":now})
             db.put("alerts",int(alert_id),node)
             return _attrs(node)
+
+    def tours_for_user(self, user):
+        with self._db() as db:
+            tours=[_attrs(item) | {"_node":item} for item in db.find("tours")]
+            harvests={int(item.get("id")):_attrs(item) for item in db.find("harvests")}
+            users={int(item.get("id")):_attrs(item) for item in db.find("users")}
+        result=[]
+        for tour in tours:
+            refs={int(ref.get("ref")) for ref in tour["_node"].findall("harvestRef")
+                  if (ref.get("ref") or "").isdigit()}
+            linked=[harvests[hid] for hid in refs if hid in harvests]
+            if user["role"]=="farmer" and not any(item.get("owner_id")==user["id"] for item in linked):
+                continue
+            if user["role"]=="team_lead" and tour.get("lead_user_id")!=user["id"]:
+                continue
+            if user["role"] not in ("farmer","team_lead","collection_manager","admin","logistics_manager","mill_manager"):
+                continue
+            node=tour.pop("_node")
+            tour["lead_name"]=users.get(tour.get("lead_user_id"),{}).get("name")
+            tour["harvest_count"]=len(refs)
+            tour["harvest_ids"]=sorted(refs)
+            tour["assignments"]=[_attrs(item) for item in node.findall("assignment")]
+            tour["deliveries"]=[_attrs(item) for item in node.findall("delivery")]
+            result.append(tour)
+        return sorted(result,key=lambda item:item.get("scheduled_date", ""),reverse=True)
+
+    def maturity_issues(self, harvest_ids):
+        with self._db() as db:
+            harvests={int(item.get("id")):_attrs(item) for item in db.find("harvests")}
+            orchards={int(item.get("id")):_attrs(item) for item in db.find("orchards")}
+            varieties={item.get("name", "").casefold():_attrs(item) for item in db.find("varieties")}
+            settings=db.get("settings","settings")
+        try:
+            default=float(next(item.get("value") for item in settings.findall("setting")
+                               if item.get("key")=="maturity_threshold"))
+        except (AttributeError,StopIteration,TypeError,ValueError):
+            default=.72
+        issues=[]
+        for harvest_id in harvest_ids:
+            harvest=harvests.get(int(harvest_id)); orchard=orchards.get(harvest.get("orchard_id")) if harvest else None
+            if not harvest or not orchard:
+                continue
+            variety=varieties.get(str(orchard.get("variety", "")).casefold())
+            threshold=variety.get("optimal_maturity") if variety else default
+            score=orchard.get("maturity_score")
+            if score is None or score<float(threshold):
+                issues.append({"harvest_id":int(harvest_id),"orchard":orchard.get("name"),
+                    "maturity":score,"variety":orchard.get("variety"),"threshold":float(threshold),
+                    "suggested_date":(date.fromisoformat(harvest["desired_date"])+timedelta(days=7)).isoformat()})
+        return issues
+
+    def create_tour(self, *, harvest_ids, scheduled_date, lead_user_id, manager_id, notes, maturity_override=False):
+        with self._db() as db:
+            harvest_nodes={int(item.get("id")):item for item in db.find("harvests")}
+            if any(hid not in harvest_nodes or harvest_nodes[hid].get("status")!="approved" for hid in harvest_ids):
+                return {"error":"harvests"}
+            if lead_user_id is not None:
+                lead=db.get("users",int(lead_user_id))
+                if lead is None or lead.get("role")!="team_lead" or lead.get("active")!="true":
+                    return {"error":"lead"}
+        issues=self.maturity_issues(harvest_ids)
+        if issues and not maturity_override:
+            return {"error":"maturity","issues":issues}
+        now=datetime.now().astimezone().isoformat()
+        tour=ET.Element("tour",{"id":"1","scheduledDate":scheduled_date,"status":"planned",
+            "managerId":str(int(manager_id)),"notes":notes[:800],"createdAt":now,"updatedAt":now})
+        if lead_user_id is not None:
+            tour.set("leadUserId",str(int(lead_user_id)))
+        for hid in harvest_ids:
+            ET.SubElement(tour,"harvestRef",{"ref":str(int(hid))})
+        with self._db() as db:
+            tour_id=db.put_next_id("tours",tour)
+            for hid in harvest_ids:
+                harvest=db.get("harvests",int(hid)); harvest.set("status","scheduled"); harvest.set("updatedAt",now)
+                ET.SubElement(harvest,"history",{"status":"scheduled","actorId":str(int(manager_id)),
+                    "note":f"Planifiée le {scheduled_date} · tournée #{tour_id}.","createdAt":now})
+                db.put("harvests",int(hid),harvest)
+        identity=BaseXIdentityStore()
+        for hid in harvest_ids:
+            owner_id=int(harvest_nodes[hid].get("ownerId"))
+            identity.notify_user(owner_id,"Collecte prévue",f"Collecte planifiée le {scheduled_date}.","/harvests")
+        identity.log_audit(manager_id,"plan","tour",tour_id,str(harvest_ids))
+        return {"id":tour_id,"scheduled_date":scheduled_date,"harvest_ids":harvest_ids,"maturity_warnings":issues}
 
     def harvest_history(self, harvest_id):
         with self._db() as db:

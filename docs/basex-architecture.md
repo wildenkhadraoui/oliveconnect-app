@@ -16,10 +16,18 @@ BaseX 13 a remplacé l'ancienne authentification MD5 par une poignée de main SH
 | `meta` | `meta/sequences.xml` | `SequencesType` | séquences d'identifiants |
 | `settings` | `settings/settings.xml` | `SettingsType` | paramètres métier |
 | `varieties` | `varieties/Chemlali.xml` | `VarieteType` | `Variete` |
-| `harvests` | `harvests/7.xml` | type de stockage à compléter | `Recolte` |
-| `tours` | `tours/5.xml` | type de stockage à compléter | `Tournee` |
+| `harvests` | `harvests/7.xml` | `RecolteStockeeType` | Récolte et historique imbriqué |
+| `alerts` | `alerts/4.xml` | `AlerteStockeeType` | Alerte et historique imbriqué |
+| `tours` | `tours/5.xml` | `TourneeStockeeType` | Tournée, références de récolte et affectations |
+| `resources` | `resources/TR-01.xml` | sous-type `OuvrierStockeType`, `TracteurStockeType`, `BenneStockeeType` ou `EquipementStockeType` | Ressource |
+| `deliveries` | `deliveries/12.xml` | `LivraisonStockeeType` | Livraison |
+| `weather_measurements` / `maturity_measurements` | document de mesure | `MesureMeteoStockeeType` / `MesureMaturiteStockeeType` | Mesures |
 
 Les parcelles sont des éléments imbriqués dans leur verger, les affectations et récoltes dans leur tournée, et l'historique dans l'entité concernée. Cette composition évite les copies incohérentes entre plusieurs documents.
+
+`schemas/storage/records.xsd` déclare des types nommés au contenu ouvert pour les historiques et documents internes. Les collections principales ont des schémas spécifiques ou réutilisent les types d'échange. Les règles métier restent à vérifier par les routes lors de leur migration.
+
+`scripts/migrate_sqlite_to_basex.py` lit la source SQLite en lecture seule, range les parcelles sous leur verger, les récoltes et affectations sous leur tournée et les messages sous leur conversation. Il réutilise les chemins de documents afin qu'une relance remplace les documents existants au lieu de créer des doublons. Il ne supprime jamais le fichier SQLite source.
 
 ## Séquences, validation et atomicité
 

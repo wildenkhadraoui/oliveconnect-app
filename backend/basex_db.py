@@ -137,6 +137,9 @@ class BaseXDB:
         if schema_name:
             schema_file = config.SCHEMA_DIR / "storage" / schema_name
             schema = xmlschema.XMLSchema(str(schema_file), base_url=str(config.ROOT), allow="local", defuse="always")
+            expected = STORAGE_ROOTS.get(collection)
+            if expected and element.tag not in expected:
+                raise ValueError(f"Erreur de structure (XSD stockage) : racine attendue {expected}, reçue {element.tag}.")
             if not schema.is_valid(element):
                 errors = list(schema.iter_errors(element))[:3]
                 raise ValueError("Erreur de structure (XSD stockage) : " + "; ".join(e.reason or str(e) for e in errors))
@@ -145,6 +148,37 @@ class BaseXDB:
             "declare variable $db external; declare variable $path external; "
             "declare variable $xml external; db:put($db, parse-xml($xml), $path)",
             db=self.db_name, path=path, xml=xml)
+
+    def put_next_id(self, collection: str, element: ET.Element, id_attribute="id") -> int:
+        """Alloue un identifiant et écrit le document dans la même transaction XQuery Update."""
+        self._collection(collection)
+        if not _IDENTIFIER.fullmatch(id_attribute):
+            raise ValueError("Nom de l'attribut identifiant invalide.")
+        # Le XSD contrôle d'abord la structure. La valeur temporaire est remplacée
+        # par le compteur protégé par BaseX au moment de l'écriture atomique.
+        candidate = ET.fromstring(ET.tostring(element, encoding="utf-8"))
+        candidate.set(id_attribute, "1")
+        expected = STORAGE_ROOTS.get(collection)
+        if expected and candidate.tag not in expected:
+            raise ValueError(f"Erreur de structure (XSD stockage) : racine attendue {expected}, reçue {candidate.tag}.")
+        schema_name = STORAGE_SCHEMAS.get(collection)
+        if schema_name:
+            schema_file = config.SCHEMA_DIR / "storage" / schema_name
+            schema = xmlschema.XMLSchema(str(schema_file), base_url=str(config.ROOT), allow="local", defuse="always")
+            if not schema.is_valid(candidate):
+                errors = list(schema.iter_errors(candidate))[:3]
+                raise ValueError("Erreur de structure (XSD stockage) : " + "; ".join(e.reason or str(e) for e in errors))
+        xml = ET.tostring(candidate, encoding="unicode")
+        result = self.query(
+            'declare namespace update="http://basex.org/modules/update"; '
+            "declare variable $db external; declare variable $collection external; declare variable $xml external; "
+            "let $sequence := db:get($db, 'meta/sequences.xml')/sequences/seq[@name=$collection] "
+            "let $id := xs:integer($sequence/@next) "
+            f"let $stored := copy $copy := parse-xml($xml)/* modify replace value of node $copy/@{id_attribute} with $id return $copy "
+            "return (replace value of node $sequence/@next with $id + 1, "
+            "db:put($db, $stored, concat($collection, '/', $id, '.xml')), update:output($id))",
+            db=self.db_name, collection=collection, xml=xml)
+        return int(result[-1])
 
     def delete(self, collection: str, identifier) -> None:
         path = self._path(collection, identifier)
@@ -225,6 +259,25 @@ COLLECTIONS = (
 STORAGE_SCHEMAS = {
     "meta": "sequences.xsd", "users": "users.xsd", "sessions": "sessions.xsd",
     "settings": "settings.xsd", "orchards": "orchards.xsd", "varieties": "varieties.xsd",
+    "registration_requests": "records.xsd", "harvests": "records.xsd",
+    "harvest_history": "records.xsd", "alerts": "records.xsd", "alert_history": "records.xsd",
+    "tours": "records.xsd", "resources": "resources.xsd", "resource_blocks": "records.xsd",
+    "harvest_entries": "records.xsd", "deliveries": "records.xsd", "mills": "records.xsd",
+    "weather_measurements": "records.xsd", "maturity_measurements": "records.xsd",
+    "notifications": "records.xsd", "xml_exchanges": "records.xsd", "audit": "records.xsd",
+    "ai_conversations": "records.xsd", "ai_messages": "records.xsd",
+}
+STORAGE_ROOTS = {
+    "meta": {"sequences"}, "users": {"user"}, "sessions": {"session"},
+    "settings": {"settings"}, "orchards": {"orchard"}, "varieties": {"variety"},
+    "registration_requests": {"registrationRequest"}, "harvests": {"harvest"},
+    "harvest_history": {"harvestHistory"}, "alerts": {"orchardAlert"},
+    "alert_history": {"alertHistory"}, "tours": {"tour"},
+    "resources": {"worker", "tractor", "bin", "equipment"}, "resource_blocks": {"resourceBlock"},
+    "harvest_entries": {"harvestEntry"}, "deliveries": {"delivery"}, "mills": {"millCapacity"},
+    "weather_measurements": {"weatherMeasurement"}, "maturity_measurements": {"maturityMeasurement"},
+    "notifications": {"notification"}, "xml_exchanges": {"xmlExchange"}, "audit": {"auditEntry"},
+    "ai_conversations": {"aiConversation"}, "ai_messages": {"aiMessage"},
 }
 
 

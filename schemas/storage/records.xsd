@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation><xs:documentation>Types nommés de stockage des événements et historiques internes qui n'ont pas de schéma d'échange indépendant.</xs:documentation></xs:annotation>
+  <xs:complexType name="RecordContentType" mixed="true"><xs:sequence><xs:any minOccurs="0" maxOccurs="unbounded" processContents="lax"/></xs:sequence><xs:anyAttribute processContents="lax"/></xs:complexType>
+  <xs:element name="harvest" type="RecolteStockeeType"/><xs:complexType name="RecolteStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="orchardAlert" type="AlerteStockeeType"/><xs:complexType name="AlerteStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="tour" type="TourneeStockeeType"/><xs:complexType name="TourneeStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="resource" type="RessourceStockeeType"/><xs:complexType name="RessourceStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="registrationRequest" type="DemandeInscriptionStockeeType"/><xs:complexType name="DemandeInscriptionStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="harvestHistory" type="HistoriqueRecolteStockeType"/><xs:complexType name="HistoriqueRecolteStockeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="alertHistory" type="HistoriqueAlerteStockeType"/><xs:complexType name="HistoriqueAlerteStockeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="resourceBlock" type="BlocRessourceStockeType"/><xs:complexType name="BlocRessourceStockeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="harvestEntry" type="EntreeRecolteStockeeType"/><xs:complexType name="EntreeRecolteStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="delivery" type="LivraisonStockeeType"/><xs:complexType name="LivraisonStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="millCapacity" type="CapacitePressoirStockeeType"/><xs:complexType name="CapacitePressoirStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="weatherMeasurement" type="MesureMeteoStockeeType"/><xs:complexType name="MesureMeteoStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="maturityMeasurement" type="MesureMaturiteStockeeType"/><xs:complexType name="MesureMaturiteStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="notification" type="NotificationStockeeType"/><xs:complexType name="NotificationStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="xmlExchange" type="EchangeXMLStockeType"/><xs:complexType name="EchangeXMLStockeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="auditEntry" type="EntreeAuditStockeeType"/><xs:complexType name="EntreeAuditStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="aiConversation" type="ConversationIAStockeeType"/><xs:complexType name="ConversationIAStockeeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+  <xs:element name="aiMessage" type="MessageIAStockeType"/><xs:complexType name="MessageIAStockeType"><xs:complexContent><xs:extension base="RecordContentType"/></xs:complexContent></xs:complexType>
+</xs:schema>

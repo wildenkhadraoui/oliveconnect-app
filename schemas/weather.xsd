@@ -1,10 +1,10 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:include schemaLocation="common.xsd" /><xs:element name="weatherData" type="FluxMeteoType" />
-<xs:complexType name="FluxMeteoType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
-    <xs:element name="measurement" minOccurs="1" maxOccurs="unbounded" type="MesureType" />
-  </xs:sequence></xs:complexType><xs:complexType name="MesureType">
-      <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="orchard" type="xs:string" />
+<xs:complexType name="FluxMeteoType"><xs:annotation><xs:documentation>Classe d'enveloppe FluxMeteo, racine XML weatherData contenant des mesures météo.</xs:documentation></xs:annotation><xs:sequence>
+    <xs:element name="measurement" minOccurs="1" maxOccurs="unbounded" type="MesureMeteoType" />
+  </xs:sequence></xs:complexType><xs:complexType name="MesureMeteoType">
+      <xs:annotation><xs:documentation>Classe UML MesureMeteo, représentée par measurement; pluie→rainMm, température→temperatureC, date de mesure→observedAt.</xs:documentation></xs:annotation><xs:attribute name="orchard" type="xs:string" />
       <xs:attribute name="orchardRef" type="xs:positiveInteger" />
       <xs:attribute name="rainMm" type="xs:decimal" use="required" />
       <xs:attribute name="temperatureC" type="xs:decimal" use="required" />

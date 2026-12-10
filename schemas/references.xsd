@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='UTF-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:include schemaLocation="common.xsd" /><xs:element name="referenceData" type="ReferentielType"><xs:unique name="varietesUniques"><xs:selector xpath="varieties/variety" /><xs:field xpath="@name" /></xs:unique><xs:unique name="codesRessourceUniques"><xs:selector xpath="resources/*" /><xs:field xpath="@code" /></xs:unique><xs:unique name="vergerUniqueParProprietaire"><xs:selector xpath="orchards/orchard" /><xs:field xpath="@ownerEmail" /><xs:field xpath="@name" /></xs:unique></xs:element>
 <xs:complexType name="ReferentielType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
@@ -7,17 +7,17 @@
     <xs:element name="resources" minOccurs="0" type="ResourcesType" />
     <xs:element name="mills" minOccurs="0" type="MillsType" />
   </xs:sequence><xs:attribute name="generatedAt" type="xs:dateTime" /></xs:complexType><xs:complexType name="VarietiesType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
-      <xs:element name="variety" minOccurs="0" maxOccurs="unbounded" type="VarieteType" />
+      <xs:element name="variety" minOccurs="0" maxOccurs="unbounded" type="VarieteOliveType" />
     </xs:sequence></xs:complexType><xs:complexType name="OrchardsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
       <xs:element name="orchard" minOccurs="0" maxOccurs="unbounded" type="VergerType"><xs:unique name="parcellesUniquesParVerger"><xs:selector xpath="plots/plot" /><xs:field xpath="@number" /></xs:unique></xs:element>
     </xs:sequence></xs:complexType><xs:complexType name="ResourcesType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
       <xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="worker" type="OuvrierType" /><xs:element name="tractor" type="TracteurType" /><xs:element name="bin" type="BenneType" /><xs:element name="equipment" type="EquipementType" /></xs:choice></xs:sequence></xs:complexType><xs:complexType name="MillsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
       <xs:element name="mill" minOccurs="0" maxOccurs="unbounded" type="PressoirType" />
     </xs:sequence></xs:complexType><xs:complexType name="VarieteType">
-        <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="name" type="nomType" use="required" />
+        <xs:annotation><xs:documentation>Type de compatibilité historique; la classe UML VariétéOlive correspond au type VarieteOliveType et à la balise variety.</xs:documentation></xs:annotation><xs:attribute name="name" type="nomType" use="required" />
         <xs:attribute name="optimalMaturity" type="ratio01" use="required" />
-      </xs:complexType><xs:complexType name="VergerType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
-        <xs:element name="plots" minOccurs="0" type="PlotsType" />
+      </xs:complexType><xs:complexType name="VarieteOliveType"><xs:annotation><xs:documentation>Classe UML VariétéOlive, balise XML anglaise variety; nom→name, maturitéOptimale→optimalMaturity.</xs:documentation></xs:annotation><xs:complexContent><xs:extension base="VarieteType" /></xs:complexContent></xs:complexType><xs:complexType name="VergerType"><xs:annotation><xs:documentation>Classe UML Verger, balise XML anglaise orchard; nom→name, superficie→areaHa, localisation→latitude/longitude.</xs:documentation></xs:annotation><xs:sequence>
+        <xs:element name="plots" minOccurs="1" type="PlotsType" />
       </xs:sequence>
         <xs:attribute name="id" type="xs:positiveInteger" />
         <xs:attribute name="name" type="nomType" use="required" />
@@ -30,9 +30,9 @@
         <xs:attribute name="status" type="StatutVergerEnum" />
         <xs:attribute name="publiclyVisible" type="xs:boolean" />
       </xs:complexType><xs:complexType name="PlotsType"><xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence>
-          <xs:element name="plot" minOccurs="0" maxOccurs="unbounded" type="ParcelleType" />
+          <xs:element name="plot" minOccurs="1" maxOccurs="unbounded" type="ParcelleType" />
         </xs:sequence></xs:complexType><xs:complexType name="ParcelleType">
-            <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:sequence><xs:element name="boundary" minOccurs="0" type="ContourType" /></xs:sequence>
+            <xs:annotation><xs:documentation>Classe UML Parcelle, balise XML anglaise plot; numéro→number, superficie→areaHa, limites→boundary/point.</xs:documentation></xs:annotation><xs:sequence><xs:element name="boundary" minOccurs="0" type="ContourType" /></xs:sequence>
             <xs:attribute name="id" type="xs:positiveInteger" />
             <xs:attribute name="number" type="nomType" use="required" />
             <xs:attribute name="areaHa" type="positiveDecimal" use="required" />
@@ -43,9 +43,9 @@
             </xs:sequence></xs:complexType><xs:complexType name="PointGPSType">
                 <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="latitude" type="latitudeType" use="required" />
                 <xs:attribute name="longitude" type="longitudeType" use="required" />
-              </xs:complexType><xs:complexType name="PressoirType">
-        <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="name" type="nomType" use="required" />
+              </xs:complexType><xs:complexType name="PressoirType"><xs:annotation><xs:documentation>Classe UML Pressoir, balise XML anglaise mill; capacité→capacityKg, période→periodStart/periodEnd.</xs:documentation></xs:annotation>
+        <xs:attribute name="name" type="nomType" use="required" />
         <xs:attribute name="capacityKg" type="nonNegativeDecimal" use="required" />
         <xs:attribute name="periodStart" type="xs:date" use="required" />
         <xs:attribute name="periodEnd" type="xs:date" use="required" />
-      </xs:complexType><xs:complexType name="RessourceType" abstract="true"><xs:attribute name="code" type="codeType" use="required" /><xs:attribute name="name" type="nomType" use="required" /><xs:attribute name="quantity" type="xs:positiveInteger" default="1" /><xs:attribute name="state" type="EtatRessourceEnum" default="available" /><xs:attribute name="active" type="xs:boolean" default="true" /><xs:attribute name="availabilityStart" type="xs:date" /><xs:attribute name="availabilityEnd" type="xs:date" /><xs:attribute name="notes" type="xs:string" /></xs:complexType><xs:complexType name="OuvrierType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="specialty" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="TracteurType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="plate" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="BenneType"><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="capacityKg" type="positiveDecimal" use="required" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="EquipementType"><xs:complexContent><xs:extension base="RessourceType" /></xs:complexContent></xs:complexType></xs:schema>
+      </xs:complexType><xs:complexType name="RessourceType" abstract="true"><xs:annotation><xs:documentation>Classe UML abstraite Ressource; balises concrètes worker, tractor, bin et equipment; identifiant→code, nom→name, disponibilité→availabilityStart/availabilityEnd.</xs:documentation></xs:annotation><xs:attribute name="code" type="codeType" use="required" /><xs:attribute name="name" type="nomType" use="required" /><xs:attribute name="quantity" type="xs:positiveInteger" default="1" /><xs:attribute name="state" type="EtatRessourceEnum" default="available" /><xs:attribute name="active" type="xs:boolean" default="true" /><xs:attribute name="availabilityStart" type="xs:date" /><xs:attribute name="availabilityEnd" type="xs:date" /><xs:attribute name="notes" type="xs:string" /></xs:complexType><xs:complexType name="OuvrierType"><xs:annotation><xs:documentation>Classe UML Ouvrier, balise XML worker; spécialité→specialty; hérite de RessourceType.</xs:documentation></xs:annotation><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="specialty" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="TracteurType"><xs:annotation><xs:documentation>Classe UML Tracteur, balise XML tractor; immatriculation→plate; hérite de RessourceType.</xs:documentation></xs:annotation><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="plate" type="xs:string" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="BenneType"><xs:annotation><xs:documentation>Classe UML Benne, balise XML bin; capacité→capacityKg; hérite de RessourceType.</xs:documentation></xs:annotation><xs:complexContent><xs:extension base="RessourceType"><xs:attribute name="capacityKg" type="positiveDecimal" use="required" /></xs:extension></xs:complexContent></xs:complexType><xs:complexType name="EquipementType"><xs:annotation><xs:documentation>Classe UML Equipement, balise XML equipment; hérite de RessourceType.</xs:documentation></xs:annotation><xs:complexContent><xs:extension base="RessourceType" /></xs:complexContent></xs:complexType></xs:schema>

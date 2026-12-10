@@ -812,7 +812,8 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(import_sample("alert","alert.xml")["imported"],1)
             tour_xml=("<tourPlan generatedAt=\"2026-12-10T08:00:00Z\"><orchards><orchard id=\"1\" "
                 "name=\"Verger de démonstration\" ownerEmail=\"farmer@example.test\" latitude=\"34.73\" "
-                "longitude=\"10.76\" areaHa=\"2.5\" variety=\"Chemlali\"/></orchards><harvests>"
+                "longitude=\"10.76\" areaHa=\"2.5\" variety=\"Chemlali\"><plots><plot number=\"P1\" "
+                "areaHa=\"2.5\" variety=\"Chemlali\" treeCount=\"90\"/></plots></orchard></orchards><harvests>"
                 "<harvest id=\"101\" orchardRef=\"1\" type=\"planned\" status=\"pending_review\" "
                 "desiredDate=\"2026-12-15\" estimatedKg=\"650\" createdAt=\"2026-12-10T08:00:00Z\"/>"
                 "</harvests><resources><tractor code=\"TR-01\" name=\"Tracteur\"/></resources>"

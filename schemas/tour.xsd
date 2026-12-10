@@ -3,16 +3,16 @@
   <xs:include schemaLocation="references.xsd"/>
   <xs:include schemaLocation="harvest.xsd"/>
   <xs:complexType name="AffectationType">
-    <xs:annotation><xs:documentation>Classe UML Affectation, composition d'une tournée.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>Classe UML Affectation, balise XML assignment, composée dans tour; dateDébut→startDate, dateFin→endDate, ressource→resourceRef.</xs:documentation></xs:annotation>
     <xs:attribute name="resourceRef" type="codeType" use="required"/>
     <xs:attribute name="quantity" type="xs:positiveInteger" use="required"/>
+    <xs:attribute name="startDate" type="xs:date"/>
+    <xs:attribute name="endDate" type="xs:date"/>
   </xs:complexType>
   <xs:complexType name="TourneeType">
-    <xs:annotation><xs:documentation>Classe UML Tournee, contient ses récoltes et affectations.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>Classe UML Tournée, balise XML tour; date→scheduledDate, statut→status; récoltes et affectations sont incluses/référencées.</xs:documentation></xs:annotation>
     <xs:sequence>
-      <xs:element name="harvestRef" minOccurs="1" maxOccurs="unbounded">
-        <xs:complexType><xs:attribute name="ref" type="xs:positiveInteger" use="required"/></xs:complexType>
-      </xs:element>
+      <xs:element name="harvestRef" minOccurs="1" maxOccurs="unbounded" type="HarvestRefType"/>
       <xs:element name="assignment" type="AffectationType" minOccurs="1" maxOccurs="unbounded"/>
     </xs:sequence>
     <xs:attribute name="id" type="xs:positiveInteger" use="required"/>
@@ -20,14 +20,17 @@
     <xs:attribute name="status" type="StatutTourneeEnum" use="required"/>
     <xs:attribute name="leadUser" type="xs:string"/>
   </xs:complexType>
+  <xs:complexType name="HarvestRefType"><xs:annotation><xs:documentation>Structure XML harvestRef; référence une récolte par son identifiant.</xs:documentation></xs:annotation><xs:attribute name="ref" type="xs:positiveInteger" use="required"/></xs:complexType>
+  <xs:complexType name="PlanOrchardsType"><xs:sequence><xs:element name="orchard" type="VergerType" minOccurs="1" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+  <xs:complexType name="PlanHarvestsType"><xs:sequence><xs:element name="harvest" type="RecolteType" minOccurs="1" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
   <xs:complexType name="ListeTourneesType"><xs:sequence>
     <xs:element name="tour" type="TourneeType" minOccurs="0" maxOccurs="unbounded"/>
   </xs:sequence></xs:complexType>
   <xs:complexType name="PlanTourneesType">
     <xs:annotation><xs:documentation>Document UML de planification : vergers, récoltes, ressources et tournées.</xs:documentation></xs:annotation>
     <xs:sequence>
-      <xs:element name="orchards"><xs:complexType><xs:sequence><xs:element name="orchard" type="VergerType" minOccurs="1" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element>
-      <xs:element name="harvests"><xs:complexType><xs:sequence><xs:element name="harvest" type="RecolteType" minOccurs="1" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element>
+      <xs:element name="orchards" type="PlanOrchardsType"/>
+      <xs:element name="harvests" type="PlanHarvestsType"/>
       <xs:element name="resources" type="ResourcesType"/>
       <xs:element name="tours" type="ListeTourneesType"/>
     </xs:sequence>

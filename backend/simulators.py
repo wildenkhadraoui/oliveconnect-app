@@ -18,12 +18,16 @@ class StationMeteoSimulee:
 
 
 class CapteurMaturiteSimule:
+    # Scores de démonstration répartis sous, près et au-dessus du seuil usuel.
+    # Les identifiants stables gardent une carte multicolore après chaque sync.
+    SCORES_DEMO = (.44, .69, .88, .28, .78, .58, .93)
+
     @staticmethod
     def generer_xml(vergers, seed=2026):
-        rng=random.Random(seed); root=ET.Element("maturityData")
-        days=max(0,(date.today()-date(date.today().year,10,1)).days)
+        root=ET.Element("maturityData")
         for v in vergers:
-            score=min(.99,round(.25+days/240+rng.uniform(0,.08),2))
+            identifier=int(v["id"])
+            score=CapteurMaturiteSimule.SCORES_DEMO[(identifier-1)%len(CapteurMaturiteSimule.SCORES_DEMO)]
             ET.SubElement(root,"measurement",{"orchardRef":str(v["id"]),"score":str(score),
                 "observedAt":datetime.now(timezone.utc).isoformat()})
         text=xml_service.serialize_xml(root); xml_service.validate_xml("maturity",text); return text

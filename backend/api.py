@@ -1634,11 +1634,14 @@ def handle(method,path,query,body,headers,user,token):
                     owner=users.get(int(orchard_node.get("ownerId"))) if orchard_node is not None else None
                     if orchard_node is None or owner is None:
                         raise APIError(400,f"La récolte {hid} référence un verger ou propriétaire absent.")
-                    orchard_xml.setdefault(oid,{"id":str(oid),"name":orchard_node.get("name",""),"ownerEmail":owner.get("email",""),
+                    if oid not in orchard_xml:
+                        orchard_xml[oid]={"attrs":{"id":str(oid),"name":orchard_node.get("name",""),"ownerEmail":owner.get("email",""),
                         "latitude":orchard_node.get("latitude","0"),"longitude":orchard_node.get("longitude","0"),
                         "areaHa":orchard_node.get("areaHa","0"),"variety":orchard_node.get("variety",""),
                         "treeCount":orchard_node.get("treeCount","0"),"status":orchard_node.get("status","available"),
-                        "publiclyVisible":orchard_node.get("publiclyVisible","false")})
+                        "publiclyVisible":orchard_node.get("publiclyVisible","false")},
+                        "plots":[xml_service.etree.fromstring(xml_service.etree.tostring(plot))
+                                 for plot in orchard_node.findall("./plots/plot")]}
                     harvest_xml.setdefault(int(hid),{"id":str(hid),"orchardRef":str(oid),
                         "type":harvest.get("harvestType","planned"),"status":harvest.get("status","pending_review"),
                         "desiredDate":harvest.get("desiredDate",""),"estimatedKg":harvest.get("estimatedKg","1"),
@@ -1660,7 +1663,11 @@ def handle(method,path,query,body,headers,user,token):
                         if key in ("code","name","quantity","state","active","specialty","plate","capacityKg","availabilityStart","availabilityEnd","notes")}))
                     xml_service.etree.SubElement(element,"assignment",{"resourceRef":code,
                         "quantity":str(assignment.get("quantity",1))})
-            for attrs in orchard_xml.values(): xml_service.etree.SubElement(orchards_el,"orchard",attrs)
+            for record in orchard_xml.values():
+                orchard_element=xml_service.etree.SubElement(orchards_el,"orchard",record["attrs"])
+                plots_element=xml_service.etree.SubElement(orchard_element,"plots")
+                for plot in record["plots"]:
+                    plots_element.append(plot)
             for attrs in harvest_xml.values(): xml_service.etree.SubElement(harvests_el,"harvest",attrs)
             for _code,(tag,attrs) in resource_xml.items(): xml_service.etree.SubElement(resources_el,tag,attrs)
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")
@@ -1685,7 +1692,18 @@ def handle(method,path,query,body,headers,user,token):
                 harvest_db_rows=db.execute("SELECT h.*,o.id oid,o.name orchard_name,o.owner_id,o.latitude,o.longitude,o.area_ha,o.variety,o.tree_count,o.status orchard_status,o.publicly_visible,u.email FROM tour_harvests th JOIN harvest_requests h ON h.id=th.harvest_id JOIN orchards o ON o.id=h.orchard_id JOIN users u ON u.id=o.owner_id WHERE th.tour_id=?",(t["id"],)).fetchall()
                 for h in harvest_db_rows:
                     oid=int(h["oid"]); hid=int(h["id"]); refs.append(hid)
-                    orchards.setdefault(oid,{"id":str(oid),"name":h["orchard_name"],"ownerEmail":h["email"],"latitude":str(h["latitude"]),"longitude":str(h["longitude"]),"areaHa":str(h["area_ha"]),"variety":h["variety"],"treeCount":str(h["tree_count"]),"status":h["orchard_status"],"publiclyVisible":"true" if h["publicly_visible"] else "false"})
+                    if oid not in orchards:
+                        plot_rows=db.execute("SELECT code,area_ha,variety,tree_count,geometry_json FROM plots WHERE orchard_id=? ORDER BY id",(oid,)).fetchall()
+                        plots=[]
+                        for plot_row in plot_rows:
+                            plot=xml_service.etree.Element("plot",{"number":plot_row["code"],"areaHa":str(plot_row["area_ha"]),
+                                "variety":plot_row["variety"],"treeCount":str(plot_row["tree_count"])})
+                            if plot_row["geometry_json"]:
+                                boundary=xml_service.etree.SubElement(plot,"boundary")
+                                for latitude,longitude in json.loads(plot_row["geometry_json"]):
+                                    xml_service.etree.SubElement(boundary,"point",{"latitude":str(latitude),"longitude":str(longitude)})
+                            plots.append(plot)
+                        orchards[oid]={"attrs":{"id":str(oid),"name":h["orchard_name"],"ownerEmail":h["email"],"latitude":str(h["latitude"]),"longitude":str(h["longitude"]),"areaHa":str(h["area_ha"]),"variety":h["variety"],"treeCount":str(h["tree_count"]),"status":h["orchard_status"],"publiclyVisible":"true" if h["publicly_visible"] else "false"},"plots":plots}
                     harvest_xml_by_id.setdefault(hid,{"id":str(hid),"orchardRef":str(oid),"type":h["harvest_type"],"status":h["status"],"desiredDate":h["desired_date"],"estimatedKg":str(h["estimated_kg"]),"createdAt":h["created_at"].replace(" ","T")+"Z"})
                 if not refs: continue
                 lead=db.execute("SELECT email FROM users WHERE id=?",(t["lead_user_id"],)).fetchone() if t["lead_user_id"] else None
@@ -1701,7 +1719,11 @@ def handle(method,path,query,body,headers,user,token):
                     if r["kind"]=="tractor" and r["plate"]: attrs["plate"]=r["plate"]
                     resources.setdefault(r["code"],(r["kind"],attrs))
                     xml_service.etree.SubElement(te,"assignment",{"resourceRef":r["code"],"quantity":str(r["quantity"])})
-            for attrs in orchards.values(): xml_service.etree.SubElement(orchards_el,"orchard",attrs)
+            for record in orchards.values():
+                orchard_element=xml_service.etree.SubElement(orchards_el,"orchard",record["attrs"])
+                plots_element=xml_service.etree.SubElement(orchard_element,"plots")
+                for plot in record["plots"]:
+                    plots_element.append(plot)
             for attrs in harvest_xml_by_id.values(): xml_service.etree.SubElement(harvests_el,"harvest",attrs)
             for code,(kind,attrs) in resources.items(): xml_service.etree.SubElement(resources_el,kind,attrs)
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")

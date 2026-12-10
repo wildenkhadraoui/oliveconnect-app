@@ -1,55 +1,82 @@
 # Correspondance UML ↔ XML OliveConnect
 
-Les noms de balises restent en anglais pour conserver la compatibilité avec l'API. Les types XSD nommés reprennent les classes du diagramme UML en français, sans accents.
+Ce document relie le diagramme de classes d'analyse (Partie 2), les types XSD et les objets de `backend/models.py`. Les types d'analyse absents des échanges opérationnels sont décrits dans `schemas/uml-analysis.xsd`; les schémas d'échange gardent leurs balises historiques en anglais.
 
-| Classe UML | Type XSD | Balise d'échange | Rôle |
+## Classes, types et balises
+
+| Classe UML | Type XSD canonique | Balise XML anglaise | Classe Python |
 |---|---|---|---|
-| Verger | `VergerType` | `orchard` | Verger et parcelles |
-| Parcelle | `ParcelleType` | `plot` | Parcelle d'un verger |
-| Variété | `VarieteType` | `variety` | Variété d'olivier |
-| Récolte | `RecolteType` | `harvest` | Demande de récolte |
-| Alerte | `AlerteType` | `orchardAlert` | Alerte associée à un verger |
-| Ressource | `RessourceType` | ressource typée | Type commun abstrait |
-| Ouvrier / Tracteur / Benne / Équipement | `OuvrierType` / `TracteurType` / `BenneType` / `EquipementType` | `worker` / `tractor` / `bin` / `equipment` | Sous-types de ressource |
-| Pressoir | `PressoirType` | `mill` | Capacité du pressoir |
-| Mesure météo | `MesureMeteoType` | `measurement` | Pluie et température |
-| Mesure de maturité | `MesureMaturiteType` | `measurement` | Score de maturité |
-| Bilan de campagne | `BilanCampagneType` | `campaignReport` | Indicateurs de campagne |
-| Tournée / Affectation | `TourneeType` / `AffectationType` | `tour` / `assignment` | Planification et ressources |
-| Utilisateur | — | — | Compte d'accès conservé dans la base métier, non exporté dans les échanges XML |
-| Notification | — | — | Notification interne à l'application, hors flux XML |
-| Livraison | — | — | Événement métier lié à une tournée; son support XML dépend du format retenu par le diagramme de conception |
-| Indicateur de rendement / Délai / Taux de remplissage | `BilanCampagneType` | champs de `campaignReport` | Agrégats de campagne exposés dans le rapport |
-| Flux météo / maturité / capacité | `FluxMeteoType` / `FluxMaturiteType` / `FluxCapaciteType` | `weatherData` / `maturityData` / `capacityData` | Enveloppes des données simulées |
+| Agriculteur | `AgriculteurType` | `farmer` (analyse) | `Agriculteur` |
+| Verger | `VergerType` | `orchard` | `Verger` |
+| Parcelle | `ParcelleType` | `plot` | `Parcelle` |
+| VariétéOlive | `VarieteOliveType` | `variety` | `VariétéOlive` |
+| NiveauMaturité | `NiveauMaturiteType` | `measurement` (maturité) | `NiveauMaturité` |
+| Récolte | `RecolteType` | `harvest` | `Recolte` |
+| Alerte | `AlerteType` | `orchardAlert` | `Alerte` |
+| Notification | `NotificationType` | `notification` (analyse) | `Notification` |
+| Tournée | `TourneeType` | `tour` | `Tournee` |
+| Affectation | `AffectationType` | `assignment` | `Affectation` |
+| Ressource | `RessourceType` | parent des ressources | `Ressource` |
+| Ouvrier | `OuvrierType` | `worker` | `Ouvrier` |
+| Tracteur | `TracteurType` | `tractor` | `Tracteur` |
+| Benne | `BenneType` | `bin` | `Benne` |
+| Matière | `MatiereType` | `material` (analyse) | `Matière` |
+| Équipement | `EquipementType` | `equipment` | `Equipement` |
+| Pressoir | `PressoirType` | `mill` | `Pressoir` |
+| IndicateurRendement | `IndicateurRendementType` | `yieldIndicator` (analyse) | `IndicateurRendement` |
+| Délai | `DelaiType` | `delay` (analyse) | `Délai` |
+| TauxRemplissage | `TauxRemplissageType` | `fillRate` (analyse) | `TauxRemplissage` |
+| ServiceImport | `ServiceImportType` | `serviceImport` (analyse) | `ServiceImport` |
+| ValidateurXSD | `ValidateurXSDType` | `xsdValidator` (analyse) | `ValidateurXSD` |
+| Sérialiseur | `SerialiseurType` | `serializer` (analyse) | `Sérialiseur` |
+| GestionnaireAlertes | `GestionnaireAlertesType` | `alertManager` (analyse) | `GestionnaireAlertes` |
+| GestionnaireRécoltes | `GestionnaireRecoltesType` | `harvestManager` (analyse) | `GestionnaireRécoltes` |
+| GestionnaireTournées | `GestionnaireTourneesType` | `tourManager` (analyse) | `GestionnaireTournées` |
 
-## Attributs et relations
+Les contrôleurs sont des classes d'analyse et ne sont pas des enregistrements métier persistés. Leurs types dans `uml-analysis.xsd` servent à assurer une correspondance explicite avec le diagramme, pas à les ajouter aux flux d'échange. Les comptes opérationnels restent des `Utilisateur`.
 
-Les valeurs atomiques sont des attributs typés : `id` est un entier positif, `areaHa` est un `positiveDecimal`, `desiredDate` est une date XML. Les collections et compositions sont des éléments imbriqués, par exemple `orchard/plots/plot` et `tour/assignment`.
+## Attributs UML vers attributs XML
 
-`orchardRef` représente la relation Récolte → Verger. Les documents isolés ne peuvent pas vérifier une référence à un autre document par `keyref`; l'application doit vérifier l'existence du verger à l'import. Le document `tourPlan` rassemble les vergers, récoltes, ressources et tournées pour permettre les contraintes `key`/`keyref` dans un seul document.
-
-`worker`, `tractor`, `bin` et `equipment` héritent du type abstrait `RessourceType` avec `xs:extension`. Les statuts sont limités par des énumérations (`StatutRecolteEnum`, `TypeRecolteEnum`, `StatutAlerteEnum`, `TypeAlerteEnum`, `StatutVergerEnum`, `StatutTourneeEnum`, `EtatRessourceEnum`, `PeriodeBilanEnum`). Les cardinalités sont exprimées avec `minOccurs` et `maxOccurs`; les sommets de parcelle ont une cardinalité de 3 à 200.
-
-## Justification des choix
-
-- Les attributs conviennent aux valeurs simples; les éléments expriment les listes et compositions.
-- Les balises anglaises préservent l'API et les fichiers d'échange existants, tandis que les types nommés français montrent le lien avec le diagramme UML.
-- `key` et `keyref` s'appliquent dans la portée d'un même document. `orchardRef` reste donc vérifié par l'application dans les XML isolés.
-
-## BaseX : collection → document → type XSD → classe Python
-
-Les classes marquées « — » restent des objets internes ou des éléments non couverts par les formats d'échange définis ici; elles ne sont pas inventées dans les XSD.
-
-Dans BaseX, les documents sont rangés par collection et portent un nom stable. `VergerStockeType` étend `VergerType` pour ajouter `ownerId`; les champs internes absents des échanges suivent le même principe.
-
-| Collection BaseX | Document | Type XML | Classe UML / Python |
+| Classe | Attribut UML | Représentation XML | Note |
 |---|---|---|---|
-| `orchards` | `orchards/3.xml` | `VergerStockeType` étend `VergerType` | Verger |
-| `varieties` | `varieties/Chemlali.xml` | `VarieteType` | Variete |
-| `users` | `users/12.xml` | `UtilisateurType` | Utilisateur |
-| `sessions` | `sessions/<empreinte>.xml` | `SessionType` | Session de sécurité |
-| `settings` | `settings/settings.xml` | `SettingsType` | Paramètres |
-| `meta` | `meta/sequences.xml` | `SequencesType` | Compteurs d'identifiants |
+| Agriculteur | nom, téléphone, email | `farmer/@name`, `@phone`, `@email` | `Verger/@ownerEmail` référence l'email hors du document d'échange. |
+| Verger | nom, superficie, localisation | `orchard/@name`, `@areaHa`, `@latitude` + `@longitude` | `id`, `ownerEmail`, `variety`, `treeCount`, `status` et `publiclyVisible` sont des attributs techniques ou de contexte. |
+| Parcelle | numéro, superficie | `plot/@number`, `@areaHa` | `id`, `variety`, `treeCount`, `boundary/point` complètent le format cartographique. |
+| VariétéOlive | nom, maturitéOptimale | `variety/@name`, `@optimalMaturity` | Ancien nom XSD `VarieteType` conservé pour compatibilité; le type canonique est `VarieteOliveType`. |
+| NiveauMaturité | valeur, dateMesure | `measurement/@score`, `@observedAt` | `orchardRef` identifie le verger. `MesureMaturiteType` reste accepté comme alias historique. |
+| Récolte | type, quantitéEstimée, statut | `harvest/@type`, `@estimatedKg`, `@status` | `id`, `orchardRef`, `desiredDate`, `createdAt` sont des clés/contexte nécessaires au workflow. |
+| Alerte | type, description, position, dateHeure, statut | `orchardAlert/@type`, `@description`, `@latitude` + `@longitude`, `@createdAt`, `@status` | `id` et `orchardRef` identifient l'alerte et son verger. |
+| Notification | message, dateEnvoi, lue | `notification/@message`, `@sentAt`, `@read` | Les documents de stockage BaseX gardent aussi leur enveloppe technique. |
+| Tournée | date, statut | `tour/@scheduledDate`, `@status` | `id`, `leadUser`, références récoltes et affectations complètent le scénario. |
+| Affectation | dateDébut, dateFin | `assignment/@startDate`, `@endDate` | `resourceRef` et `quantity` représentent la ressource affectée. |
+| Ressource | identifiant, nom, disponibilité | `@code`, `@name`, `@availabilityStart`, `@availabilityEnd` | `state`, `quantity`, `active`, `notes` sont des attributs de gestion. |
+| Ouvrier | spécialité | `worker/@specialty` | Le reste est hérité de Ressource. |
+| Tracteur | immatriculation | `tractor/@plate` | Le reste est hérité de Ressource. |
+| Benne | capacité, tauxRemplissage | `bin/@capacityKg`; `fillRate/@value` ou `campaignReport/binFillPercent` | Le taux détaillé est daté; le rapport de campagne donne une agrégation. |
+| Matière | type, quantité, état | `material/@type`, `@quantity`, `@state` | Type d'analyse, hors référentiel opérationnel courant. |
+| IndicateurRendement | valeur, période | `yieldIndicator/@value`, `@period` | Le rapport opérationnel agrège le rendement sous `yieldKgPerHa`. |
+| Délai | durée, étapeDébut, étapeFin | `delay/@durationHours`, `@stepStart`, `@stepEnd` | `campaignReport/averageTourDurationHours` est une moyenne, pas le délai individuel. |
+| TauxRemplissage | valeur, date | `fillRate/@value`, `@date` | `campaignReport/binFillPercent` est une agrégation. |
+| ServiceImport | fichier, dateImport | `serviceImport/@file`, `@importDate` | Journal d'échange; ce n'est pas le contenu métier importé. |
+| ValidateurXSD | schéma | `xsdValidator/@schema` | Outil de contrôle. |
+| Sérialiseur | format | `serializer/@format` | Outil de sérialisation. |
 
-`backend/basex_db.py` lie les valeurs XQuery comme variables externes. Les documents couverts par `schemas/storage/` sont validés avant leur écriture.
+## Énumérations
 
+Les types Python et `schemas/common.xsd` utilisent les mêmes valeurs : `StatutRecolteEnum`, `TypeRecolteEnum`, `StatutAlerteEnum`, `TypeAlerteEnum`, `StatutVergerEnum`, `StatutTourneeEnum`, `EtatRessourceEnum` et `PeriodeBilanEnum`. Dans le diagramme fourni, ces champs sont montrés comme attributs typés; la Partie 2 ne dessine pas de classes d'énumération distinctes. Il s'agit donc de contraintes de valeurs de conception, et non d'énums nommées explicitement dans le diagramme.
+
+## Relations et cardinalités
+
+- `Ouvrier`, `Tracteur`, `Benne` et `Equipement` étendent `RessourceType` avec `xs:extension`.
+- Une tournée contient ses `assignment` par imbrication; chaque affectation contient `resourceRef`. Les clés et `keyref` de `tourPlan` vérifient les références récolte, verger et ressource dans un document groupé.
+- Une récolte XML isolée utilise `orchardRef`; l'application vérifie la référence, car un XSD ne peut pas résoudre une clé située dans un autre document.
+- Les limites de parcelle utilisent 3 à 200 points. Le diagramme UML impose 1..* parcelles par verger. L'échange garde `plots` facultatif pour accepter les brouillons et les documents historiques; l'application crée toutefois une parcelle initiale avec chaque nouveau verger BaseX.
+- Les associations vers un propriétaire externe (`ownerEmail`) et les mesures de maturité isolées (`orchardRef`) sont vérifiées par l'application quand la clé est dans un autre document.
+
+## Noms anglais des balises et annotations
+
+Les noms XML historiques restent en anglais (`orchard`, `plot`, `harvest`, `orchardAlert`, `tour`, `assignment`, `worker`, `tractor`, `bin`, `equipment`, `mill`, `measurement`). Les annotations des XSD indiquent maintenant explicitement la classe UML française et les attributs correspondants. Les types d'analyse utilisent le nom français sans accents suivi de `Type`; les enveloppes anglaises comme `FluxMeteoType` et les conteneurs (`PlotsType`, etc.) décrivent la structure XML et ne remplacent pas le nom d'une classe métier.
+
+## BaseX
+
+Les XSD `schemas/storage/` décrivent des enveloppes de persistance, parfois extensibles, et ne doivent pas être confondus avec les types d'échange. `VergerStockeType` étend `VergerType`; les documents utilisateurs, sessions, paramètres et journaux ont leurs types de stockage dédiés. Les classes d'analyse et les contrôleurs ne sont pas tous des documents BaseX.

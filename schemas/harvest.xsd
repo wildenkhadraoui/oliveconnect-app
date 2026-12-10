@@ -1,9 +1,9 @@
-<?xml version='1.0' encoding='UTF-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:include schemaLocation="common.xsd" /><xs:element name="harvest" type="RecolteType" />
-<xs:complexType name="RecolteType">
-    <xs:annotation><xs:documentation>Type nommé du document XML OliveConnect.</xs:documentation></xs:annotation><xs:attribute name="id" type="xs:positiveInteger" use="required" /><xs:attribute name="orchardRef" type="xs:positiveInteger" use="required" />
-    <xs:attribute name="type" type="TypeRecolteEnum" use="required"/>
+<xs:complexType name="RecolteType"><xs:annotation><xs:documentation>Classe UML Récolte, balise XML anglaise harvest; type→type, quantitéEstimée→estimatedKg, statut→status.</xs:documentation></xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" use="required" /><xs:attribute name="orchardRef" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="type" type="TypeRecolteEnum" use="required" />
     <xs:attribute name="status" type="StatutRecolteEnum" use="required" /><xs:attribute name="desiredDate" type="xs:date" use="required" />
     <xs:attribute name="estimatedKg" type="positiveDecimal" use="required" /><xs:attribute name="createdAt" type="xs:dateTime" use="required" />
   </xs:complexType></xs:schema>

@@ -351,7 +351,8 @@ class UseCaseScenarioTests(WorkflowTests):
 
     def test_uc_xml_xsd_failure_is_logged_and_can_be_retried(self):
         failed_xml='''<referenceData><orchards><orchard name="Retry Grove" ownerEmail="later@example.test"
-        latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali" treeCount="90"/></orchards></referenceData>'''
+        latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali" treeCount="90"><plots><plot number="P1"
+        areaHa="2.5" variety="Chemlali" treeCount="90"/></plots></orchard></orchards></referenceData>'''
         with self.assertRaises(api.APIError) as rejected:
             self.call("POST","/api/xml/import",{"kind":"references","xml":failed_xml,"filename":"retry.xml"},self.users["admin"])
         self.assertEqual(rejected.exception.status,400)

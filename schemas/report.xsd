@@ -1,7 +1,7 @@
-<?xml version='1.0' encoding='UTF-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:include schemaLocation="common.xsd" /><xs:element name="campaignReport" type="BilanCampagneType" />
-<xs:complexType name="BilanCampagneType"><xs:annotation><xs:documentation>Classe UML représentée par ce type nommé.</xs:documentation></xs:annotation><xs:sequence>
+<xs:complexType name="BilanCampagneType"><xs:annotation><xs:documentation>Rapport XML campaignReport; agrégats IndicateurRendement, Délai et TauxRemplissage.</xs:documentation></xs:annotation><xs:sequence>
     <xs:element name="orchardCount" type="xs:nonNegativeInteger" />
     <xs:element name="harvestCount" type="xs:nonNegativeInteger" />
     <xs:element name="completedHarvestCount" type="xs:nonNegativeInteger" />

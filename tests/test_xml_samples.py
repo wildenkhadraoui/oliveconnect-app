@@ -6,6 +6,17 @@ from backend import xml_service
 
 
 class XMLSampleTests(unittest.TestCase):
+    def test_demo_maturity_sync_covers_all_colored_stages(self):
+        from xml.etree import ElementTree as ET
+        from backend.simulators import CapteurMaturiteSimule
+
+        xml = CapteurMaturiteSimule.generer_xml([{"id": number} for number in range(1, 8)])
+        scores = [float(item.get("score")) for item in ET.fromstring(xml)]
+        ratios = [score / .72 for score in scores]
+        stages = {"early" if ratio < .62 else "growing" if ratio < .86 else
+                  "approaching" if ratio < 1 else "ready" for ratio in ratios}
+        self.assertEqual(stages, {"early", "growing", "approaching", "ready"})
+
     def test_samples_are_valid(self):
         """Chaque exemple livré doit respecter son schéma XSD d'échange."""
         for path in sorted((Path(__file__).resolve().parents[1] / "samples").glob("*.xml")):

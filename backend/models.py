@@ -6,6 +6,7 @@ des champs d'échange lorsqu'un document contient une extension connue du XSD.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from enum import Enum
 import re
 from xml.etree import ElementTree as ET
 
@@ -65,7 +66,7 @@ class XMLObject:
         children = []
         for child in list(element):
             if cls is FluxMaturite and child.tag == "measurement":
-                children.append(MesureMaturite.from_xml(child))
+                children.append(NiveauMaturité.from_xml(child))
             elif cls is FluxCapacite and child.tag == "capacity":
                 children.append(Pressoir.from_xml(child))
             else:
@@ -95,6 +96,8 @@ class Utilisateur(XMLObject): pass
 @dataclass
 class Variete(XMLObject): pass
 @dataclass
+class VariétéOlive(Variete): pass
+@dataclass
 class Parcelle(XMLObject): pass
 @dataclass
 class Verger(XMLObject): pass
@@ -123,6 +126,8 @@ class MesureMeteo(XMLObject): pass
 @dataclass
 class MesureMaturite(XMLObject): pass
 @dataclass
+class NiveauMaturité(MesureMaturite): pass
+@dataclass
 class Livraison(XMLObject): pass
 @dataclass
 class BilanCampagne(XMLObject): pass
@@ -136,16 +141,98 @@ class FluxMeteo(XMLObject): pass
 class FluxMaturite(XMLObject): pass
 @dataclass
 class FluxCapacite(XMLObject): pass
+@dataclass
+class Agriculteur(XMLObject): pass
+@dataclass
+class Notification(XMLObject): pass
+@dataclass
+class Matière(XMLObject): pass
+@dataclass
+class IndicateurRendement(XMLObject): pass
+@dataclass
+class Délai(XMLObject): pass
+@dataclass
+class TauxRemplissage(XMLObject): pass
+@dataclass
+class ServiceImport(XMLObject): pass
+@dataclass
+class ValidateurXSD(XMLObject): pass
+@dataclass
+class Sérialiseur(XMLObject): pass
+@dataclass
+class GestionnaireAlertes(XMLObject): pass
+@dataclass
+class GestionnaireRécoltes(XMLObject): pass
+@dataclass
+class GestionnaireTournées(XMLObject): pass
+
+
+class StatutRecolteEnum(str, Enum):
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SCHEDULED = "scheduled"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class TypeRecolteEnum(str, Enum):
+    PLANNED = "planned"
+    URGENT = "urgent"
+
+
+class StatutAlerteEnum(str, Enum):
+    NEW = "new"
+    IN_PROGRESS = "in_progress"
+    TREATED = "treated"
+
+
+class TypeAlerteEnum(str, Enum):
+    MATURITE_OPTIMALE = "maturité optimale"
+    PLUIE = "pluie"
+    RAVAGEURS = "ravageurs"
+    AUTRE = "autre"
+
+
+class StatutVergerEnum(str, Enum):
+    AVAILABLE = "available"
+    PLANNED = "planned"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    ATTENTION = "attention"
+
+
+class StatutTourneeEnum(str, Enum):
+    PLANNED = "planned"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class EtatRessourceEnum(str, Enum):
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    MAINTENANCE = "maintenance"
+
+
+class PeriodeBilanEnum(str, Enum):
+    MONTH = "month"
+    SEASON = "season"
+    ALL = "all"
 
 
 RESOURCE_TYPES = {"worker": Ouvrier, "tractor": Tracteur, "bin": Benne, "equipment": Equipement}
 ENTITY_TYPES = {
-    "user": Utilisateur, "variety": Variete, "plot": Parcelle, "orchard": Verger,
+    "user": Utilisateur, "variety": VariétéOlive, "plot": Parcelle, "orchard": Verger,
     "mill": Pressoir, "capacity": Pressoir, "harvest": Recolte, "orchardAlert": Alerte,
     "assignment": Affectation, "tour": Tournee, "measurement": MesureMeteo,
     "delivery": Livraison, "campaignReport": BilanCampagne,
     "weatherMeasurement": MesureMeteo, "maturityMeasurement": MesureMaturite,
-    "aiConversation": XMLObject,
+    "aiConversation": XMLObject, "farmer": Agriculteur, "agriculteur": Agriculteur,
+    "notification": Notification, "material": Matière, "matiere": Matière,
+    "maturityLevel": NiveauMaturité, "yieldIndicator": IndicateurRendement,
+    "delay": Délai, "fillRate": TauxRemplissage,
 }
 ROOT_TYPES = {
     "references": Referentiel, "weather": FluxMeteo, "maturity": FluxMaturite,

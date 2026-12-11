@@ -865,6 +865,8 @@ class BaseXStorageTests(unittest.TestCase):
             root=Path(__file__).resolve().parents[1]
             def import_sample(kind, filename):
                 xml=(root/"samples"/filename).read_text(encoding="utf-8")
+                if filename in ("meteo.xml", "maturite.xml"):
+                    xml=xml.replace("DÉMO · Domaine Chott Meriem", "Verger de démonstration")
                 return api.handle("POST","/api/xml/import",{},
                     {"kind":kind,"xml":xml,"filename":filename},{},actor,"")
 

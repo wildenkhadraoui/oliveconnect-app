@@ -125,7 +125,7 @@ class WorkflowTests(unittest.TestCase):
         self.call("PATCH", "/api/tours/progress",
                   {"tour_id": created_tour["id"], "status": "in_progress"},
                   self.users["team_lead"])
-        entry = self.call("POST", "/api/harvest-entries", {
+        entry = self.call("POST", "/api/recolte-entries", {
             "tour_id": created_tour["id"], "harvest_id": harvest["id"],
             "bin_id": resource["id"], "quantity_kg": 500,
         }, self.users["team_lead"])
@@ -172,20 +172,20 @@ class WorkflowTests(unittest.TestCase):
 
     def test_xml_validation_import_settings_and_report(self):
         admin = self.users["admin"]
-        xml = """<referenceData><orchards><orchard name="XML Grove"
-        ownerEmail="farmer@example.test" latitude="34.73" longitude="10.76"
-        areaHa="2.5" variety="Chemlali" treeCount="90"><plots><plot number="P1"
-        areaHa="2.5" variety="Chemlali" treeCount="90"><boundary>
+        xml = """<referentiel><vergers><verger nom="XML Grove"
+        courrielProprietaire="farmer@example.test" latitude="34.73" longitude="10.76"
+        superficieHa="2.5" variete="Chemlali" nombreArbres="90"><parcelles><parcelle numero="P1"
+        superficieHa="2.5" variete="Chemlali" nombreArbres="90"><limites>
         <point latitude="34.7300" longitude="10.7600"/>
         <point latitude="34.7310" longitude="10.7600"/>
         <point latitude="34.7310" longitude="10.7610"/>
-        </boundary></plot></plots></orchard></orchards></referenceData>"""
+        </limites></parcelle></parcelles></verger></vergers></referentiel>"""
         valid = self.call("POST", "/api/xml/validate", {
-            "kind": "references", "xml": xml, "filename": "references.xml"
+            "kind": "references", "xml": xml, "filename": "referentiels.xml"
         }, admin)
         self.assertTrue(valid["valid"])
         imported = self.call("POST", "/api/xml/import", {
-            "kind": "references", "xml": xml, "filename": "references.xml"
+            "kind": "references", "xml": xml, "filename": "referentiels.xml"
         }, admin)
         self.assertEqual(imported["imported"], 1)
         with database.connect() as db:
@@ -201,8 +201,8 @@ class WorkflowTests(unittest.TestCase):
         }, admin)
         self.assertEqual(settings["maturity_threshold"], "0.8")
         report = self.call("POST", "/api/xml/export/report", {}, admin)
-        self.assertEqual(report["filename"], "campaign-report.xml")
-        self.assertIn("<campaignReport", report["xml"])
+        self.assertEqual(report["filename"], "bilan-campagne.xml")
+        self.assertIn("<bilanCampagne", report["xml"])
 
     def test_farmer_can_draw_only_owned_plot_boundaries(self):
         orchard = self.add_orchard("farmer", "Boundary Grove")
@@ -234,10 +234,10 @@ class WorkflowTests(unittest.TestCase):
             "period_end": (date.today() + timedelta(days=30)).isoformat(),
         }, self.users["mill_manager"])
         exported = self.call("POST", "/api/xml/export/resources", {}, self.users["logistics_manager"])
-        self.assertEqual(exported["filename"], "references-export.xml")
+        self.assertEqual(exported["filename"], "referentiels-export.xml")
         root = xml_service.validate_xml("references", exported["xml"])
-        self.assertEqual(root.find("./resources/bin").get("code"), "BIN-XSD-01")
-        self.assertEqual(root.find("./mills/mill").get("name"), "Pressoir XML")
+        self.assertEqual(root.find("./ressources/benne").get("code"), "BIN-XSD-01")
+        self.assertEqual(root.find("./pressoirs/pressoir").get("nom"), "Pressoir XML")
         imported = self.call("POST", "/api/xml/import", {
             "kind": "references", "xml": exported["xml"], "filename": exported["filename"]
         }, self.users["admin"])
@@ -261,24 +261,24 @@ class WorkflowTests(unittest.TestCase):
         exported=self.call("POST","/api/xml/export/tours",{},self.users["admin"])
         self.assertIn("1 tournée(s) sans affectation non exportée(s)",exported["message"])
         root=xml_service.validate_xml("tour",exported["xml"])
-        self.assertEqual(root.find("./tours/tour/assignment").get("resourceRef"),"BIN-TOUR-01")
+        self.assertEqual(root.find("./tournees/tournee/affectation").get("ressourceRef"),"BIN-TOUR-01")
         imported=self.call("POST","/api/xml/import",{"kind":"tour","xml":exported["xml"]},self.users["admin"])
         self.assertEqual(imported["imported"],1)
 
     def test_harvest_and_alert_xml_import_verify_orchard_and_upsert(self):
         orchard=self.add_orchard("farmer","XML import orchard")
-        harvest_xml=f'<harvest id="501" orchardRef="{orchard["id"]}" type="planned" status="pending_review" desiredDate="{(date.today()+timedelta(days=4)).isoformat()}" estimatedKg="500" createdAt="2026-12-10T08:00:00Z"/>'
+        harvest_xml=f'<recolte id="501" vergerRef="{orchard["id"]}" type="planifiee" statut="en_attente" dateSouhaitee="{(date.today()+timedelta(days=4)).isoformat()}" quantiteEstimeeKg="500" dateCreation="2026-12-10T08:00:00Z"/>'
         imported=self.call("POST","/api/xml/import",{"kind":"harvest","xml":harvest_xml},self.users["admin"])
         self.assertEqual(imported["imported"],1)
-        changed=harvest_xml.replace('status="pending_review"','status="approved"')
+        changed=harvest_xml.replace('statut="en_attente"','statut="approuvee"')
         self.call("POST","/api/xml/import",{"kind":"harvest","xml":changed},self.users["admin"])
-        alert_xml=f'<orchardAlert id="601" orchardRef="{orchard["id"]}" type="ravageurs" status="new" description="Alerte XML" latitude="34.73" longitude="10.76" createdAt="2026-12-10T08:00:00Z"/>'
+        alert_xml=f'<alerte id="601" vergerRef="{orchard["id"]}" type="ravageurs" statut="nouvelle" description="Alerte XML" latitude="34.73" longitude="10.76" dateCreation="2026-12-10T08:00:00Z"/>'
         self.call("POST","/api/xml/import",{"kind":"alert","xml":alert_xml},self.users["admin"])
         with database.connect() as db:
             self.assertEqual(db.execute("SELECT status FROM harvest_requests WHERE id=501").fetchone()[0],"approved")
             self.assertEqual(db.execute("SELECT description FROM alerts WHERE id=601").fetchone()[0],"Alerte XML")
         with self.assertRaises(api.APIError) as missing:
-            self.call("POST","/api/xml/import",{"kind":"harvest","xml":harvest_xml.replace(f'orchardRef="{orchard["id"]}"','orchardRef="999"')},self.users["admin"])
+            self.call("POST","/api/xml/import",{"kind":"harvest","xml":harvest_xml.replace(f'vergerRef="{orchard["id"]}"','vergerRef="999"')},self.users["admin"])
         self.assertEqual(missing.exception.status,400)
 
     def test_simulated_external_xml_and_synchronization_are_logged(self):

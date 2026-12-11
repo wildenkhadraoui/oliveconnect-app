@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="bilanCampagne" type="BilanCampagneType" />
+  <xs:complexType name="BilanCampagneType">
+    <xs:annotation>
+      <xs:documentation>Rapport XML bilanCampagne; agrégats IndicateurRendement, Délai et TauxRemplissage.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="nombreVergers" type="xs:nonNegativeInteger" />
+      <xs:element name="nombreRecoltes" type="xs:nonNegativeInteger" />
+      <xs:element name="nombreRecoltesTerminees" type="xs:nonNegativeInteger" />
+      <xs:element name="nombreAlertes" type="xs:nonNegativeInteger" />
+      <xs:element name="nombreTournees" type="xs:nonNegativeInteger" />
+      <xs:element name="quantiteLivreeKg" type="xs:decimal" />
+      <xs:element name="rendementKgParHa" type="DecimalPositifOuNulType" minOccurs="0" />
+      <xs:element name="dureeMoyenneTourneeHeures" type="DecimalPositifOuNulType" minOccurs="0" />
+      <xs:element name="tauxRemplissageBenne" type="DecimalPositifOuNulType" minOccurs="0" />
+    </xs:sequence>
+    <xs:attribute name="dateGeneration" type="xs:dateTime" use="optional" />
+    <xs:attribute name="debutPeriode" type="xs:date" use="optional" />
+    <xs:attribute name="finPeriode" type="xs:date" use="optional" />
+    <xs:attribute name="periode" type="PeriodeBilanEnum" />
+  </xs:complexType>
+</xs:schema>

@@ -1,0 +1,30 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="donneesMaturite" type="FluxMaturiteType" />
+  <xs:complexType name="FluxMaturiteType">
+    <xs:annotation>
+      <xs:documentation>Enveloppe XML donneesMaturite contenant les mesures de maturité.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="mesure" minOccurs="1" maxOccurs="unbounded" type="NiveauMaturiteType" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="MesureMaturiteType">
+    <xs:annotation>
+      <xs:documentation>Alias historique de NiveauMaturiteType pour les anciens documents.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="verger" type="xs:string" />
+    <xs:attribute name="vergerRef" type="xs:positiveInteger" />
+    <xs:attribute name="valeur" type="RatioEntreZeroEtUnType" use="required" />
+    <xs:attribute name="dateMesure" type="xs:dateTime" use="required" />
+  </xs:complexType>
+  <xs:complexType name="NiveauMaturiteType">
+    <xs:annotation>
+      <xs:documentation>Classe UML NiveauMaturité, balise XML française mesure; valeur→valeur, dateMesure→dateMesure. MesureMaturiteType reste un alias historique.</xs:documentation>
+    </xs:annotation>
+    <xs:complexContent>
+      <xs:extension base="MesureMaturiteType" />
+    </xs:complexContent>
+  </xs:complexType>
+</xs:schema>

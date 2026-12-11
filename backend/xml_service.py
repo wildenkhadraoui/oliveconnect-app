@@ -2,20 +2,26 @@ from pathlib import Path
 from xml.etree import ElementTree as etree
 import xmlschema
 from . import config, models
+from .xml_names import to_french, to_internal
 
 SCHEMAS = {
-    "references": "references.xsd",
-    "weather": "weather.xsd",
-    "maturity": "maturity.xsd",
-    "capacity": "capacity.xsd",
-    "harvest": "harvest.xsd",
-    "alert": "alert.xsd",
-    "report": "report.xsd",
-    "tour": "tour.xsd",
+    "references": "referentiels.xsd",
+    "weather": "meteo.xsd",
+    "maturity": "maturite.xsd",
+    "capacity": "capacite.xsd",
+    "harvest": "recolte.xsd",
+    "alert": "alerte.xsd",
+    "report": "bilan-campagne.xsd",
+    "tour": "tournees.xsd",
 }
-ROOTS = {"references":"referenceData", "weather":"weatherData", "maturity":"maturityData",
-         "capacity":"capacityData", "harvest":"harvest", "alert":"orchardAlert",
-         "report":"campaignReport", "tour":"tourPlan"}
+SAMPLE_KINDS = {
+    "referentiels": "references", "meteo": "weather", "maturite": "maturity",
+    "capacite": "capacity", "recolte": "harvest", "alerte": "alert",
+    "bilan-campagne": "report", "tournees": "tour",
+}
+ROOTS = {"references":"referentiel", "weather":"donneesMeteo", "maturity":"donneesMaturite",
+         "capacity":"donneesCapacite", "harvest":"recolte", "alert":"alerte",
+         "report":"bilanCampagne", "tour":"planTournees"}
 _SCHEMA_CACHE = {}
 
 def _traduire(reason):
@@ -78,13 +84,13 @@ def serialiser(objet, kind):
     """Sérialise un objet métier puis vérifie le résultat avec le XSD."""
     if kind not in SCHEMAS:
         raise ValueError("Type XML inconnu.")
-    xml = serialize_xml(objet.to_xml())
+    xml = serialize_xml(to_french(objet.to_xml()))
     validate_xml(kind, xml)
     return xml
 
 
 def deserialiser(kind, xml_text):
     """Valide le document reçu avant de le reconstruire en objet métier."""
-    root = validate_xml(kind, xml_text)
+    root = to_internal(validate_xml(kind, xml_text))
     model = models.ROOT_TYPES[kind]
     return model.from_xml(root)

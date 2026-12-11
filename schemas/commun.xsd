@@ -1,0 +1,115 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:simpleType name="DecimalPositifType">
+    <xs:restriction base="xs:decimal">
+      <xs:minExclusive value="0" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="DecimalPositifOuNulType">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="0" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="RatioEntreZeroEtUnType">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="0" />
+      <xs:maxInclusive value="1" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="LatitudeType">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="-90" />
+      <xs:maxInclusive value="90" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="LongitudeType">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="-180" />
+      <xs:maxInclusive value="180" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="CodeType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="60" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="NomType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="200" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="CourrielType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[^@\s]+@[^@\s]+\.[^@\s]+" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="StatutRecolteEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="en_attente">
+        <xs:annotation>
+          <xs:documentation>En attente de validation</xs:documentation>
+        </xs:annotation>
+      </xs:enumeration>
+      <xs:enumeration value="approuvee" />
+      <xs:enumeration value="refusee" />
+      <xs:enumeration value="programmee" />
+      <xs:enumeration value="en_cours" />
+      <xs:enumeration value="terminee" />
+      <xs:enumeration value="annulee" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="TypeRecolteEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="planifiee" />
+      <xs:enumeration value="urgente" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="StatutAlerteEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="nouvelle" />
+      <xs:enumeration value="en_cours" />
+      <xs:enumeration value="traitee" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="TypeAlerteEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="maturité optimale" />
+      <xs:enumeration value="pluie" />
+      <xs:enumeration value="ravageurs" />
+      <xs:enumeration value="autre" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="StatutVergerEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="disponible" />
+      <xs:enumeration value="planifiee" />
+      <xs:enumeration value="en_cours" />
+      <xs:enumeration value="terminee" />
+      <xs:enumeration value="attention" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="StatutTourneeEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="planifiee" />
+      <xs:enumeration value="en_cours" />
+      <xs:enumeration value="terminee" />
+      <xs:enumeration value="annulee" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="EtatRessourceEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="disponible" />
+      <xs:enumeration value="indisponible" />
+      <xs:enumeration value="maintenance" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PeriodeBilanEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="mois" />
+      <xs:enumeration value="campagne" />
+      <xs:enumeration value="tout" />
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="recolte" type="RecolteType" />
+  <xs:complexType name="RecolteType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Récolte, balise XML française recolte; type→type, quantitéEstimée→quantiteEstimeeKg, statut→statut.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="vergerRef" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="type" type="TypeRecolteEnum" use="required" />
+    <xs:attribute name="statut" type="StatutRecolteEnum" use="required" />
+    <xs:attribute name="dateSouhaitee" type="xs:date" use="required" />
+    <xs:attribute name="quantiteEstimeeKg" type="DecimalPositifType" use="required" />
+    <xs:attribute name="dateCreation" type="xs:dateTime" use="required" />
+  </xs:complexType>
+</xs:schema>

@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:annotation><xs:documentation>Paramètres métier stockés dans un document unique.</xs:documentation></xs:annotation>
-  <xs:include schemaLocation="../common.xsd"/>
-  <xs:element name="settings" type="SettingsType"/>
-  <xs:complexType name="SettingsType"><xs:sequence><xs:element name="setting" minOccurs="0" maxOccurs="unbounded" type="SettingType"/></xs:sequence></xs:complexType><xs:complexType name="SettingType"><xs:annotation><xs:documentation>Type nommé d'un paramètre individuel du document settings.</xs:documentation></xs:annotation><xs:attribute name="key" type="codeType" use="required"/><xs:attribute name="value" type="xs:string" use="required"/><xs:attribute name="updatedBy" type="xs:positiveInteger"/><xs:attribute name="updatedAt" type="xs:dateTime"/></xs:complexType>
-</xs:schema>

@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='utf-8'?>
+<referentiel dateGeneration="2026-12-05T00:00:00Z">
+  <varietes>
+    <variete nom="Chemlali" maturiteOptimale="0.84" />
+  </varietes>
+  <vergers>
+    <verger nom="Verger de démonstration" courrielProprietaire="rahma@example.demo" latitude="34.73" longitude="10.76" superficieHa="2.5" variete="Chemlali" nombreArbres="120" visiblePubliquement="true" statut="disponible">
+      <parcelles>
+        <parcelle numero="P1" superficieHa="1.4" variete="Chemlali" nombreArbres="70" />
+        <parcelle numero="P2" superficieHa="1.1" variete="Chemlali" nombreArbres="50" />
+      </parcelles>
+    </verger>
+  </vergers>
+  <ressources>
+    <ouvrier code="WRK-01" nom="Ouvrier démonstration" specialite="Récolte" quantite="1" etat="disponible" />
+    <tracteur code="TR-01" nom="Tracteur 01" immatriculation="TN-1234" quantite="1" etat="disponible" />
+    <benne code="BIN-01" nom="Benne 01" capaciteKg="1000.5" quantite="1" etat="disponible" />
+    <equipement code="EQ-01" nom="Filets de récolte" quantite="12" etat="disponible" actif="true" />
+  </ressources>
+  <pressoirs>
+    <pressoir nom="Pressoir central" capaciteKg="24000.5" debutPeriode="2026-10-01" finPeriode="2027-03-31" />
+  </pressoirs>
+</referentiel>

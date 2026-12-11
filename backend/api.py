@@ -703,7 +703,7 @@ def handle(method,path,query,body,headers,user,token):
             root=xml_service.etree.Element("harvest",{"id":str(created["id"]),"orchardRef":str(oid),
                 "type":typ,"status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
                 "createdAt":created["created_at"]})
-            record_generated_xml(None,user,"harvest",f"harvest-{created['id']}.xml",root)
+            record_generated_xml(None,user,"harvest",f"recolte-{created['id']}.xml",root)
             BaseXIdentityStore().notify_role("collection_manager","Nouvelle demande",
                 f"Récolte déclarée pour {orchard_row['name']}.","/harvests")
             security.audit(user["id"],"create","harvest",created["id"],typ)
@@ -716,7 +716,7 @@ def handle(method,path,query,body,headers,user,token):
             root=xml_service.etree.Element("harvest",{"id":str(c.lastrowid),"orchardRef":str(oid),"type":typ,
                 "status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
                 "createdAt":datetime.now(timezone.utc).isoformat()})
-            record_generated_xml(db,user,"harvest",f"harvest-{c.lastrowid}.xml",root)
+            record_generated_xml(db,user,"harvest",f"recolte-{c.lastrowid}.xml",root)
             notify_role(db,"collection_manager","Nouvelle demande",f"Récolte déclarée pour {o['name']}.","/harvests")
             audit(db,user,"create","harvest",c.lastrowid,typ)
             return {"id":c.lastrowid,"status":"pending_review"}
@@ -836,7 +836,7 @@ def handle(method,path,query,body,headers,user,token):
             root=xml_service.etree.Element("orchardAlert",{"id":str(alert["id"]),"orchardRef":str(oid),"type":typ,
                 "status":"new","description":desc,"latitude":str(lat),"longitude":str(lon),
                 "createdAt":datetime.now(timezone.utc).isoformat()})
-            record_generated_xml(None,user,"alert",f"alert-{alert['id']}.xml",root)
+            record_generated_xml(None,user,"alert",f"alerte-{alert['id']}.xml",root)
             identity=BaseXIdentityStore()
             identity.notify_role("collection_manager","Nouvelle alerte",f"{typ} signalée pour {o['name']}.","/alerts")
             identity.log_audit(user["id"],"create","alert",alert["id"],typ)
@@ -849,7 +849,7 @@ def handle(method,path,query,body,headers,user,token):
             root=xml_service.etree.Element("orchardAlert",{"id":str(c.lastrowid),"orchardRef":str(oid),"type":typ,
                 "status":"new","description":desc,"latitude":str(lat),"longitude":str(lon),
                 "createdAt":datetime.now(timezone.utc).isoformat()})
-            record_generated_xml(db,user,"alert",f"alert-{c.lastrowid}.xml",root)
+            record_generated_xml(db,user,"alert",f"alerte-{c.lastrowid}.xml",root)
             notify_role(db,"collection_manager","Nouvelle alerte",f"{typ} signalée pour {o['name']}.","/alerts")
             audit(db,user,"create","alert",c.lastrowid,typ)
             return {"id":c.lastrowid,"status":"new"}
@@ -875,7 +875,7 @@ def handle(method,path,query,body,headers,user,token):
                 hroot=xml_service.etree.Element("harvest",{"id":str(harvest["id"]),"orchardRef":str(alert["orchard_id"]),
                     "type":"urgent","status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
                     "createdAt":datetime.now(timezone.utc).isoformat()})
-                record_generated_xml(None,user,"harvest",f"harvest-{harvest['id']}.xml",hroot)
+                record_generated_xml(None,user,"harvest",f"recolte-{harvest['id']}.xml",hroot)
                 action+=f" Demande urgente #{harvest['id']} ({kg:g} kg) pour le {day}."
                 identity.notify_role("collection_manager","Récolte urgente",f"Demande urgente depuis l'alerte #{aid}.","/harvests")
                 identity.notify_user(alert["owner_id"],"Récolte urgente créée",action,"/harvests")
@@ -897,7 +897,7 @@ def handle(method,path,query,body,headers,user,token):
                 hroot=xml_service.etree.Element("harvest",{"id":str(cur.lastrowid),"orchardRef":str(a["orchard_id"]),
                     "type":"urgent","status":"pending_review","desiredDate":day,"estimatedKg":str(kg),
                     "createdAt":datetime.now(timezone.utc).isoformat()})
-                record_generated_xml(db,user,"harvest",f"harvest-{cur.lastrowid}.xml",hroot)
+                record_generated_xml(db,user,"harvest",f"recolte-{cur.lastrowid}.xml",hroot)
                 action+=f" Demande urgente #{cur.lastrowid} ({kg:g} kg) pour le {day}."
                 notify_role(db,"collection_manager","Récolte urgente",f"Demande urgente depuis l'alerte #{aid}.","/harvests")
                 notify(db,a["owner_id"],"Récolte urgente créée",action,"/harvests")
@@ -1022,7 +1022,7 @@ def handle(method,path,query,body,headers,user,token):
                 notify(db,h["owner_id"],"Avancement de la récolte",f"La tournée est {state}.","/tracking")
             audit(db,user,"progress","tour",tid,status)
             return {"id":tid,"status":status}
-    if path=="/api/harvest-entries" and method=="POST":
+    if path=="/api/recolte-entries" and method=="POST":
         need(user,"team_lead","admin"); tid=int(body.get("tour_id",0)); hid=int(body.get("harvest_id",0))
         kg=num(body,"quantity_kg",.1,1e8); bid=int(body.get("bin_id",0)) or None
         if config.STORAGE_BACKEND == "basex":
@@ -1675,10 +1675,10 @@ def handle(method,path,query,body,headers,user,token):
             except ValueError as exc: raise APIError(500,"Export XML non conforme au XSD : "+str(exc)) from exc
             skipped=len(tour_records)-len(exportable)
             message=f"{len(exportable)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
-            BaseXIdentityStore().log_xml_exchange(direction="export",kind="tour",filename="tour-export.xml",
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="tour",filename="tournees-export.xml",
                 status="success",message=message,actor_id=user["id"])
             security.audit(user["id"],"export","tour",None,message)
-            return {"filename":"tour-export.xml","xml":xml,"message":message}
+            return {"filename":"tournees-export.xml","xml":xml,"message":message}
         with database.connect() as db:
             root=xml_service.etree.Element("tourPlan",{"generatedAt":datetime.now(timezone.utc).isoformat()})
             orchards_el=xml_service.etree.SubElement(root,"orchards")
@@ -1730,9 +1730,9 @@ def handle(method,path,query,body,headers,user,token):
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"tour")
             except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
             message=f"{len(tour_rows)} tournée(s) exportée(s); {skipped} tournée(s) sans affectation non exportée(s)."
-            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('export','tour','tour-export.xml','success',?,?,?)",(message,user["id"],xml))
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id,payload) VALUES('export','tour','tournees-export.xml','success',?,?,?)",(message,user["id"],xml))
             audit(db,user,"export","tour",None,message)
-            return {"filename":"tour-export.xml","xml":xml,"message":message}
+            return {"filename":"tournees-export.xml","xml":xml,"message":message}
     if path=="/api/xml/export/resources" and method=="POST":
         need(user,"logistics_manager","admin")
         if config.STORAGE_BACKEND == "basex":
@@ -1756,10 +1756,10 @@ def handle(method,path,query,body,headers,user,token):
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"references")
             except ValueError as exc: raise APIError(500,"Export XML non conforme au XSD : "+str(exc)) from exc
             message=f"{len(resources)} ressource(s) et {len(mills)} capacité(s) exportée(s)."
-            BaseXIdentityStore().log_xml_exchange(direction="export",kind="references",filename="references-export.xml",
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="references",filename="referentiels-export.xml",
                 status="success",message=message,actor_id=user["id"])
             security.audit(user["id"],"export","references",None,message)
-            return {"filename":"references-export.xml","xml":xml}
+            return {"filename":"referentiels-export.xml","xml":xml}
         with database.connect() as db:
             root=xml_service.etree.Element("referenceData", {
                 "generatedAt": datetime.now(timezone.utc).isoformat()
@@ -1787,10 +1787,10 @@ def handle(method,path,query,body,headers,user,token):
                         "periodStart":m["period_start"],"periodEnd":m["period_end"]})
             try: xml=xml_service.serialiser(models.XMLObject.from_xml(root),"references")
             except ValueError as e: raise APIError(500,"Export XML non conforme au XSD : "+str(e))
-            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','references','references-export.xml','success',?,?)",
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','references','referentiels-export.xml','success',?,?)",
                        (f"{len(resources)} ressource(s) et {len(mills)} capacité(s) exportée(s).",user["id"]))
             audit(db,user,"export","references",None,f"{len(resources)} ressources, {len(mills)} capacités")
-            return {"filename":"references-export.xml","xml":xml}
+            return {"filename":"referentiels-export.xml","xml":xml}
     if path=="/api/xml/export/report" and method=="POST":
         need(user,"admin","collection_manager")
         if config.STORAGE_BACKEND == "basex":
@@ -1815,10 +1815,10 @@ def handle(method,path,query,body,headers,user,token):
             if metrics["start_date"]: root.set("periodStart",metrics["start_date"])
             root.set("periodEnd",metrics["end_date"]); root.set("period",metrics["period"])
             xml=xml_service.serialiser(models.XMLObject.from_xml(root),"report")
-            BaseXIdentityStore().log_xml_exchange(direction="export",kind="report",filename="campaign-report.xml",
+            BaseXIdentityStore().log_xml_exchange(direction="export",kind="report",filename="bilan-campagne.xml",
                 status="success",message="Rapport XML valide.",actor_id=user["id"])
             security.audit(user["id"],"export","report",None,"Rapport XML valide.")
-            return {"filename":"campaign-report.xml","xml":xml}
+            return {"filename":"bilan-campagne.xml","xml":xml}
         with database.connect() as db:
             vals={"orchardCount":db.execute("SELECT COUNT(*) FROM orchards").fetchone()[0],
                   "harvestCount":db.execute("SELECT COUNT(*) FROM harvest_requests").fetchone()[0],
@@ -1836,8 +1836,8 @@ def handle(method,path,query,body,headers,user,token):
             root.set("periodEnd",metrics["end_date"])
             root.set("period",metrics["period"])
             xml=xml_service.serialiser(models.XMLObject.from_xml(root),"report")
-            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','report','campaign-report.xml','success','Rapport XML valide.',?)",(user["id"],))
-            return {"filename":"campaign-report.xml","xml":xml}
+            db.execute("INSERT INTO xml_exchanges(direction,kind,filename,status,message,actor_id) VALUES('export','report','bilan-campagne.xml','success','Rapport XML valide.',?)",(user["id"],))
+            return {"filename":"bilan-campagne.xml","xml":xml}
     if path=="/api/xml/consistency" and method=="GET":
         need(user,"admin"); results=[]
         if config.STORAGE_BACKEND == "basex":

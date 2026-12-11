@@ -1,0 +1,120 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Types nommés de stockage des événements et historiques internes qui n'ont pas de schéma d'échange indépendant.</xs:documentation>
+  </xs:annotation>
+  <xs:complexType name="ContenuEnregistrementType" mixed="true">
+    <xs:sequence>
+      <xs:any minOccurs="0" maxOccurs="unbounded" processContents="lax" />
+    </xs:sequence>
+    <xs:anyAttribute processContents="lax" />
+  </xs:complexType>
+  <xs:element name="recolte" type="RecolteStockeeType" />
+  <xs:complexType name="RecolteStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="alerte" type="AlerteStockeeType" />
+  <xs:complexType name="AlerteStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="tournee" type="TourneeStockeeType" />
+  <xs:complexType name="TourneeStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="ressource" type="RessourceStockeeType" />
+  <xs:complexType name="RessourceStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="demandeInscription" type="DemandeInscriptionStockeeType" />
+  <xs:complexType name="DemandeInscriptionStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="historiqueRecolte" type="HistoriqueRecolteStockeType" />
+  <xs:complexType name="HistoriqueRecolteStockeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="historiqueAlerte" type="HistoriqueAlerteStockeType" />
+  <xs:complexType name="HistoriqueAlerteStockeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="blocRessource" type="BlocRessourceStockeType" />
+  <xs:complexType name="BlocRessourceStockeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="saisieRecolte" type="EntreeRecolteStockeeType" />
+  <xs:complexType name="EntreeRecolteStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="livraison" type="LivraisonStockeeType" />
+  <xs:complexType name="LivraisonStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="capacitePressoir" type="CapacitePressoirStockeeType" />
+  <xs:complexType name="CapacitePressoirStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="mesureMeteo" type="MesureMeteoStockeeType" />
+  <xs:complexType name="MesureMeteoStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="mesureMaturite" type="MesureMaturiteStockeeType" />
+  <xs:complexType name="MesureMaturiteStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="notification" type="NotificationStockeeType" />
+  <xs:complexType name="NotificationStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="echangeXML" type="EchangeXMLStockeType" />
+  <xs:complexType name="EchangeXMLStockeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="entreeAudit" type="EntreeAuditStockeeType" />
+  <xs:complexType name="EntreeAuditStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="conversationIA" type="ConversationIAStockeeType" />
+  <xs:complexType name="ConversationIAStockeeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="messageIA" type="MessageIAStockeType" />
+  <xs:complexType name="MessageIAStockeType">
+    <xs:complexContent>
+      <xs:extension base="ContenuEnregistrementType" />
+    </xs:complexContent>
+  </xs:complexType>
+</xs:schema>

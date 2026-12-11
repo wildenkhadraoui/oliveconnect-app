@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Paramètres métier stockés dans un document unique.</xs:documentation>
+  </xs:annotation>
+  <xs:include schemaLocation="../commun.xsd" />
+  <xs:element name="parametres" type="SettingsType" />
+  <xs:complexType name="SettingsType">
+    <xs:sequence>
+      <xs:element name="parametre" minOccurs="0" maxOccurs="unbounded" type="SettingType" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="SettingType">
+    <xs:annotation>
+      <xs:documentation>Type nommé d'un paramètre individuel du document parametres.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="cle" type="CodeType" use="required" />
+    <xs:attribute name="valeurParametre" type="xs:string" use="required" />
+    <xs:attribute name="modifiePar" type="xs:positiveInteger" />
+    <xs:attribute name="dateModification" type="xs:dateTime" />
+  </xs:complexType>
+</xs:schema>

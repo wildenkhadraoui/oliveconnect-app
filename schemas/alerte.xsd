@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="alerte" type="AlerteType" />
+  <xs:complexType name="AlerteType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Alerte, représentée par la balise française alerte; type→type, statut→statut, position→latitude/longitude, dateHeure→dateCreation.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="vergerRef" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="type" type="TypeAlerteEnum" use="required" />
+    <xs:attribute name="statut" type="StatutAlerteEnum" use="required" />
+    <xs:attribute name="description" type="xs:string" use="required" />
+    <xs:attribute name="latitude" type="LatitudeType" use="required" />
+    <xs:attribute name="longitude" type="LongitudeType" use="required" />
+    <xs:attribute name="dateCreation" type="xs:dateTime" use="required" />
+  </xs:complexType>
+</xs:schema>

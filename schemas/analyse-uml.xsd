@@ -1,0 +1,106 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Types des classes d'analyse UML qui ne sont pas des racines d'échange. Les balises anglaises indiquées ci-dessous sont les noms XML; chaque type garde le nom de sa classe UML française sans accents.</xs:documentation>
+  </xs:annotation>
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="agriculteur" type="AgriculteurType" />
+  <xs:element name="notification" type="NotificationType" />
+  <xs:element name="matiere" type="MatiereType" />
+  <xs:element name="indicateurRendement" type="IndicateurRendementType" />
+  <xs:element name="delai" type="DelaiType" />
+  <xs:element name="tauxRemplissage" type="TauxRemplissageType" />
+  <xs:element name="serviceImport" type="ServiceImportType" />
+  <xs:element name="validateurXSD" type="ValidateurXSDType" />
+  <xs:element name="serialiseur" type="SerialiseurType" />
+  <xs:element name="gestionnaireAlertes" type="GestionnaireAlertesType" />
+  <xs:element name="gestionnaireRecoltes" type="GestionnaireRecoltesType" />
+  <xs:element name="gestionnaireTournees" type="GestionnaireTourneesType" />
+  <xs:complexType name="AgriculteurType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Agriculteur; agriculteur est la balise XML française. nom→nom, télételephone→telephone, courriel→courriel. Verger.courrielProprietaire référence l'courriel du propriétaire.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" />
+    <xs:attribute name="nom" type="xs:string" use="required" />
+    <xs:attribute name="telephone" type="xs:string" />
+    <xs:attribute name="courriel" type="xs:string" use="required" />
+  </xs:complexType>
+  <xs:complexType name="NotificationType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Notification; notification est le nom XML français. message→message, dateEnvoi→dateEnvoi, lue→lu.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" />
+    <xs:attribute name="message" type="xs:string" use="required" />
+    <xs:attribute name="dateEnvoi" type="xs:dateTime" use="required" />
+    <xs:attribute name="lu" type="xs:boolean" use="required" />
+    <xs:attribute name="utilisateurRef" type="xs:positiveInteger" />
+  </xs:complexType>
+  <xs:complexType name="MatiereType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Matière; matiere est le nom XML français. type→type, quantité→quantite, état→etat.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:positiveInteger" />
+    <xs:attribute name="type" type="xs:string" use="required" />
+    <xs:attribute name="quantite" type="xs:nonNegativeInteger" use="required" />
+    <xs:attribute name="etat" type="xs:string" use="required" />
+  </xs:complexType>
+  <xs:complexType name="IndicateurRendementType">
+    <xs:annotation>
+      <xs:documentation>Classe UML IndicateurRendement; indicateurRendement est le nom XML français. valeur→valeurParametre, période→periode.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="valeurParametre" type="xs:decimal" use="required" />
+    <xs:attribute name="periode" type="xs:string" use="required" />
+    <xs:attribute name="vergerRef" type="xs:positiveInteger" />
+  </xs:complexType>
+  <xs:complexType name="DelaiType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Délai; delai est le nom XML français. durée→dureeHeures, étapeDébut→etapeDebut, étapeFin→etapeFin.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="dureeHeures" type="DecimalPositifOuNulType" use="required" />
+    <xs:attribute name="etapeDebut" type="xs:string" use="required" />
+    <xs:attribute name="etapeFin" type="xs:string" use="required" />
+    <xs:attribute name="tourneeRef" type="xs:positiveInteger" />
+  </xs:complexType>
+  <xs:complexType name="TauxRemplissageType">
+    <xs:annotation>
+      <xs:documentation>Classe UML TauxRemplissage; tauxRemplissage est le nom XML français. valeur→valeurParametre, date→date.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="valeurParametre" type="DecimalPositifOuNulType" use="required" />
+    <xs:attribute name="date" type="xs:dateTime" use="required" />
+    <xs:attribute name="benneRef" type="xs:string" />
+  </xs:complexType>
+  <xs:complexType name="ServiceImportType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML ServiceImport; serviceImport est le nom XML français. fichier→fichier, dateImport→dateImport.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="fichier" type="xs:string" use="required" />
+    <xs:attribute name="dateImport" type="xs:dateTime" use="required" />
+  </xs:complexType>
+  <xs:complexType name="ValidateurXSDType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML ValidateurXSD; validateurXSD est le nom XML français. schéma→schemaXSD.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="schemaXSD" type="xs:string" use="required" />
+  </xs:complexType>
+  <xs:complexType name="SerialiseurType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML Sérialiseur; serialiseur est le nom XML français. format→format.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="format" type="xs:string" use="required" />
+  </xs:complexType>
+  <xs:complexType name="GestionnaireAlertesType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML GestionnaireAlertes; aucune donnée métier persistée.</xs:documentation>
+    </xs:annotation>
+  </xs:complexType>
+  <xs:complexType name="GestionnaireRecoltesType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML GestionnaireRecoltes; aucune donnée métier persistée.</xs:documentation>
+    </xs:annotation>
+  </xs:complexType>
+  <xs:complexType name="GestionnaireTourneesType">
+    <xs:annotation>
+      <xs:documentation>Classe de contrôle UML GestionnaireTournees; aucune donnée métier persistée.</xs:documentation>
+    </xs:annotation>
+  </xs:complexType>
+</xs:schema>

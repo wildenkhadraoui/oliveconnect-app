@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bilanCampagne dateGeneration="2026-12-09T12:00:00Z" periode="mois" debutPeriode="2026-12-01" finPeriode="2026-12-31">
+  <nombreVergers>7</nombreVergers>
+  <nombreRecoltes>5</nombreRecoltes>
+  <nombreRecoltesTerminees>1</nombreRecoltesTerminees>
+  <nombreAlertes>2</nombreAlertes>
+  <nombreTournees>3</nombreTournees>
+  <quantiteLivreeKg>965.5</quantiteLivreeKg>
+  <rendementKgParHa>254.08</rendementKgParHa>
+  <dureeMoyenneTourneeHeures>3.5</dureeMoyenneTourneeHeures>
+  <tauxRemplissageBenne>80.46</tauxRemplissageBenne>
+</bilanCampagne>

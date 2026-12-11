@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Stockage privé d'un compte Utilisateur; le secret est conservé sous forme de hachage.</xs:documentation>
+  </xs:annotation>
+  <xs:include schemaLocation="../commun.xsd" />
+  <xs:element name="utilisateur" type="UtilisateurType" />
+  <xs:complexType name="UtilisateurType">
+    <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="nom" type="NomType" use="required" />
+    <xs:attribute name="courriel" type="CourrielType" use="required" />
+    <xs:attribute name="hachageMotPasse" type="xs:string" use="required" />
+    <xs:attribute name="sel" type="xs:string" use="required" />
+    <xs:attribute name="role" type="xs:string" use="required" />
+    <xs:attribute name="actif" type="xs:boolean" use="required" />
+    <xs:attribute name="tentativesEchouees" type="xs:nonNegativeInteger" />
+    <xs:attribute name="verrouilleJusqua" type="xs:dateTime" />
+    <xs:attribute name="dateCreation" type="xs:dateTime" />
+  </xs:complexType>
+</xs:schema>

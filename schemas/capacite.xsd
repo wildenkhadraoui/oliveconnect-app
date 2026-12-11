@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="donneesCapacite" type="FluxCapaciteType" />
+  <xs:complexType name="FluxCapaciteType">
+    <xs:annotation>
+      <xs:documentation>Enveloppe XML donneesCapacite des données du Pressoir; chaque capacité est une période de traitement.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="capacite" minOccurs="1" maxOccurs="unbounded" type="CapacitePressoirType" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="CapacitePressoirType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Pressoir, représentée par capacite; capacité→capaciteKg, période→debutPeriode/finPeriode.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="pressoir" type="xs:string" use="required" />
+    <xs:attribute name="capaciteKg" type="xs:nonNegativeInteger" use="required" />
+    <xs:attribute name="debutPeriode" type="xs:date" use="required" />
+    <xs:attribute name="finPeriode" type="xs:date" use="required" />
+  </xs:complexType>
+</xs:schema>

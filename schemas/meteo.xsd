@@ -1,0 +1,24 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="commun.xsd" />
+  <xs:element name="donneesMeteo" type="FluxMeteoType" />
+  <xs:complexType name="FluxMeteoType">
+    <xs:annotation>
+      <xs:documentation>Classe d'enveloppe FluxMeteo, racine XML donneesMeteo contenant des mesures météo.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="mesure" minOccurs="1" maxOccurs="unbounded" type="MesureMeteoType" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="MesureMeteoType">
+    <xs:annotation>
+      <xs:documentation>Classe UML MesureMeteo, représentée par mesure; pluie→pluieMm, température→temperatureC, date de mesure→dateMesure.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="verger" type="xs:string" />
+    <xs:attribute name="vergerRef" type="xs:positiveInteger" />
+    <xs:attribute name="pluieMm" type="xs:decimal" use="required" />
+    <xs:attribute name="temperatureC" type="xs:decimal" use="required" />
+    <xs:attribute name="dateMesure" type="xs:dateTime" use="required" />
+    <xs:attribute name="source" type="xs:string" />
+  </xs:complexType>
+</xs:schema>

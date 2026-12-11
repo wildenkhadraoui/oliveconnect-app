@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from xml.etree import ElementTree as ET
 
 from . import xml_service
+from .xml_names import to_french
 
 
 class StationMeteoSimulee:
@@ -14,7 +15,7 @@ class StationMeteoSimulee:
             ET.SubElement(root,"measurement",{"orchardRef":str(v["id"]),"rainMm":str(round(rng.uniform(0,20),1)),
                 "temperatureC":str(round(rng.uniform(8,25),1)),"observedAt":datetime.now(timezone.utc).isoformat(),
                 "source":"Station météo simulée"})
-        text=xml_service.serialize_xml(root); xml_service.validate_xml("weather",text); return text
+        text=xml_service.serialize_xml(to_french(root)); xml_service.validate_xml("weather",text); return text
 
 
 class CapteurMaturiteSimule:
@@ -30,7 +31,7 @@ class CapteurMaturiteSimule:
             score=CapteurMaturiteSimule.SCORES_DEMO[(identifier-1)%len(CapteurMaturiteSimule.SCORES_DEMO)]
             ET.SubElement(root,"measurement",{"orchardRef":str(v["id"]),"score":str(score),
                 "observedAt":datetime.now(timezone.utc).isoformat()})
-        text=xml_service.serialize_xml(root); xml_service.validate_xml("maturity",text); return text
+        text=xml_service.serialize_xml(to_french(root)); xml_service.validate_xml("maturity",text); return text
 
 
 class PressoirSimule:
@@ -39,4 +40,4 @@ class PressoirSimule:
         today=date.today(); root=ET.Element("capacityData")
         ET.SubElement(root,"capacity",{"mill":"Pressoir simulé de Sfax","capacityKg":"24000",
             "periodStart":today.isoformat(),"periodEnd":(today+timedelta(days=30)).isoformat()})
-        text=xml_service.serialize_xml(root); xml_service.validate_xml("capacity",text); return text
+        text=xml_service.serialize_xml(to_french(root)); xml_service.validate_xml("capacity",text); return text

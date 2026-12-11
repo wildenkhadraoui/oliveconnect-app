@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:annotation><xs:documentation>Stockage privé d'un compte Utilisateur; le secret est conservé sous forme de hachage.</xs:documentation></xs:annotation>
-  <xs:include schemaLocation="../common.xsd"/>
-  <xs:element name="user" type="UtilisateurType"/>
-  <xs:complexType name="UtilisateurType"><xs:attribute name="id" type="xs:positiveInteger" use="required"/><xs:attribute name="name" type="nomType" use="required"/><xs:attribute name="email" type="emailType" use="required"/><xs:attribute name="passwordHash" type="xs:string" use="required"/><xs:attribute name="salt" type="xs:string" use="required"/><xs:attribute name="role" type="xs:string" use="required"/><xs:attribute name="active" type="xs:boolean" use="required"/><xs:attribute name="failedAttempts" type="xs:nonNegativeInteger"/><xs:attribute name="lockedUntil" type="xs:dateTime"/><xs:attribute name="createdAt" type="xs:dateTime"/></xs:complexType>
-</xs:schema>

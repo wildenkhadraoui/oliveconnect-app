@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<planTournees dateGeneration="2026-12-10T08:00:00Z">
+  <vergers>
+    <verger id="1" nom="Verger Démo" courrielProprietaire="demo@example.test" latitude="34.62" longitude="10.29" superficieHa="2" variete="Chemlali" statut="disponible">
+      <parcelles>
+        <parcelle numero="P1" superficieHa="2" variete="Chemlali" nombreArbres="80" />
+      </parcelles>
+    </verger>
+  </vergers>
+  <recoltes>
+    <recolte id="12" vergerRef="1" type="planifiee" statut="programmee" dateSouhaitee="2026-12-15" quantiteEstimeeKg="650" dateCreation="2026-12-10T08:00:00Z" />
+  </recoltes>
+  <ressources>
+    <ouvrier code="WRK-01" nom="Ouvrier démo" />
+    <tracteur code="TR-01" nom="Tracteur démo" />
+    <benne code="BIN-01" nom="Benne démo" capaciteKg="1000" />
+  </ressources>
+  <tournees>
+    <tournee id="5" datePlanifiee="2026-12-15" statut="planifiee">
+      <referenceRecolte reference="12" />
+      <affectation ressourceRef="TR-01" quantite="1" />
+      <affectation ressourceRef="BIN-01" quantite="1" />
+    </tournee>
+  </tournees>
+</planTournees>

@@ -255,13 +255,13 @@ with database.connect() as db:
 
     # Representative exchange records make the XML monitoring use cases immediately explorable.
     xml_examples = [
-        ("import", "references", "references.xml", "success", "Référentiels de démonstration importés."),
-        ("import", "weather", "weather.xml", "success", "Mesures météo de démonstration importées."),
-        ("import", "maturity", "maturity.xml", "success", "Mesures de maturité de démonstration importées."),
-        ("import", "capacity", "capacity.xml", "success", "Capacité de pressoir de démonstration importée."),
-        ("validation", "harvest", "harvest.xml", "success", "Déclaration de récolte conforme au XSD."),
-        ("validation", "alert", "alert.xml", "success", "Alerte de verger conforme au XSD."),
-        ("export", "report", "campaign-report.xml", "success", "Rapport de campagne de démonstration exporté."),
+        ("import", "references", "referentiels.xml", "success", "Référentiels de démonstration importés."),
+        ("import", "weather", "meteo.xml", "success", "Mesures météo de démonstration importées."),
+        ("import", "maturity", "maturite.xml", "success", "Mesures de maturité de démonstration importées."),
+        ("import", "capacity", "capacite.xml", "success", "Capacité de pressoir de démonstration importée."),
+        ("validation", "harvest", "recolte.xml", "success", "Déclaration de récolte conforme au XSD."),
+        ("validation", "alert", "alerte.xml", "success", "Alerte de verger conforme au XSD."),
+        ("export", "report", "bilan-campagne.xml", "success", "Rapport de campagne de démonstration exporté."),
     ]
     for direction, kind, filename, status, message in xml_examples:
         if not db.execute("SELECT 1 FROM xml_exchanges WHERE filename=?", ("DÉMO " + filename,)).fetchone():

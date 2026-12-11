@@ -350,9 +350,9 @@ class UseCaseScenarioTests(WorkflowTests):
             self.assertIsNone(db.execute("SELECT 1 FROM notifications WHERE id=?",(note["id"],)).fetchone())
 
     def test_uc_xml_xsd_failure_is_logged_and_can_be_retried(self):
-        failed_xml='''<referenceData><orchards><orchard name="Retry Grove" ownerEmail="later@example.test"
-        latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali" treeCount="90"><plots><plot number="P1"
-        areaHa="2.5" variety="Chemlali" treeCount="90"/></plots></orchard></orchards></referenceData>'''
+        failed_xml='''<referentiel><vergers><verger nom="Retry Grove" courrielProprietaire="later@example.test"
+        latitude="34.73" longitude="10.76" superficieHa="2.5" variete="Chemlali" nombreArbres="90"><parcelles><parcelle numero="P1"
+        superficieHa="2.5" variete="Chemlali" nombreArbres="90"/></parcelles></verger></vergers></referentiel>'''
         with self.assertRaises(api.APIError) as rejected:
             self.call("POST","/api/xml/import",{"kind":"references","xml":failed_xml,"filename":"retry.xml"},self.users["admin"])
         self.assertEqual(rejected.exception.status,400)
@@ -375,8 +375,8 @@ class UseCaseScenarioTests(WorkflowTests):
 
     def test_uc_xml_measurements_update_public_map_and_xsd_imports(self):
         orchard=self.add_orchard("farmer","Measurement Grove")
-        weather='''<weatherData><measurement orchardRef="%s" rainMm="2.4" temperatureC="24.1" observedAt="2026-12-08T08:00:00Z"/></weatherData>'''%orchard["id"]
-        maturity='''<maturityData><measurement orchardRef="%s" score="0.86" observedAt="2026-12-08T08:00:00Z"/></maturityData>'''%orchard["id"]
+        weather='''<donneesMeteo><mesure vergerRef="%s" pluieMm="2.4" temperatureC="24.1" dateMesure="2026-12-08T08:00:00Z"/></donneesMeteo>'''%orchard["id"]
+        maturity='''<donneesMaturite><mesure vergerRef="%s" valeur="0.86" dateMesure="2026-12-08T08:00:00Z"/></donneesMaturite>'''%orchard["id"]
         self.call("POST","/api/xml/import",{"kind":"weather","xml":weather},self.users["admin"])
         self.call("POST","/api/xml/import",{"kind":"maturity","xml":maturity},self.users["admin"])
         private=self.call("GET","/api/map")
@@ -397,7 +397,7 @@ class UseCaseScenarioTests(WorkflowTests):
         performance=self.call("GET","/api/performance",user=self.users["collection_manager"],query={"period":["month"]})
         self.assertIn("has_data",performance)
         report=self.call("POST","/api/xml/export/report",{"period":"month"},self.users["collection_manager"])
-        self.assertEqual(api.xml_service.validate_xml("report",report["xml"]).tag,"campaignReport")
+        self.assertEqual(api.xml_service.validate_xml("report",report["xml"]).tag,"bilanCampagne")
         with self.assertRaises(api.APIError):
             self.call("POST","/api/capacities",{
                 "mill_name":"Bad Period","capacity_kg":100,"period_start":self.tomorrow(3),"period_end":self.tomorrow(),

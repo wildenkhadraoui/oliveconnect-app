@@ -11,6 +11,7 @@ import xmlschema
 from BaseXClient.BaseXClient import Session, SocketWrapper
 
 from . import config
+from .xml_names import to_french, to_internal
 
 
 class BaseX13Session(Session):
@@ -55,6 +56,17 @@ class BaseX13Session(Session):
 
 _IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+_STORAGE_XSD_CACHE = {}
+
+
+def _storage_schema(schema_name):
+    schema = _STORAGE_XSD_CACHE.get(schema_name)
+    if schema is None:
+        schema_file = config.SCHEMA_DIR / "storage" / schema_name
+        schema = xmlschema.XMLSchema(str(schema_file), base_url=str(config.ROOT),
+                                     allow="local", defuse="always")
+        _STORAGE_XSD_CACHE[schema_name] = schema
+    return schema
 
 
 class BaseXDB:
@@ -118,14 +130,16 @@ class BaseXDB:
         result = self.query(
             "declare variable $db external; declare variable $path external; "
             "db:get($db, $path)", db=self.db_name, path=path)
-        return ET.fromstring(result[0]) if result else None
+        return to_internal(ET.fromstring(result[0]), preserve_meta=collection == "meta") if result else None
 
     def find(self, collection: str, **filters) -> list[ET.Element]:
         """Lit une collection et applique des filtres d'attributs liés."""
         self._collection(collection)
         clauses = []
         variables = {"db": self.db_name, "path": collection}
-        for index, (name, value) in enumerate(filters.items()):
+        filter_element = ET.Element("filters", {name: str(value) for name, value in filters.items()})
+        wire_filters = to_french(filter_element).attrib
+        for index, (name, value) in enumerate(wire_filters.items()):
             if not _IDENTIFIER.fullmatch(name):
                 raise ValueError("Nom de filtre invalide.")
             variable = f"filter{index}"
@@ -135,22 +149,24 @@ class BaseXDB:
         source = ("declare variable $db external; declare variable $path external; "
                   + " ".join(f"declare variable ${key} external;" for key in variables if key not in {"db", "path"})
                   + f" for $doc in db:get($db, $path)/*{where} return $doc")
-        return [ET.fromstring(value) for value in self.query(source, **variables)]
+        return [to_internal(ET.fromstring(value), preserve_meta=collection == "meta")
+                for value in self.query(source, **variables)]
 
     def put(self, collection: str, identifier, element: ET.Element) -> None:
         """Valide le document avant db:put; document et chemin sont liés."""
         path = self._path(collection, identifier)
         schema_name = STORAGE_SCHEMAS.get(collection)
+        wire_element = to_french(element, preserve_meta=collection == "meta")
         if schema_name:
-            schema_file = config.SCHEMA_DIR / "storage" / schema_name
-            schema = xmlschema.XMLSchema(str(schema_file), base_url=str(config.ROOT), allow="local", defuse="always")
+            schema = _storage_schema(schema_name)
             expected = STORAGE_ROOTS.get(collection)
-            if expected and element.tag not in expected:
-                raise ValueError(f"Erreur de structure (XSD stockage) : racine attendue {expected}, reçue {element.tag}.")
-            if not schema.is_valid(element):
-                errors = list(schema.iter_errors(element))[:3]
+            expected_wire = {to_french(ET.Element(tag)).tag for tag in expected} if expected else None
+            if expected_wire and wire_element.tag not in expected_wire:
+                raise ValueError(f"Erreur de structure (XSD stockage) : racine attendue {expected_wire}, reçue {wire_element.tag}.")
+            if not schema.is_valid(wire_element):
+                errors = list(schema.iter_errors(wire_element))[:3]
                 raise ValueError("Erreur de structure (XSD stockage) : " + "; ".join(e.reason or str(e) for e in errors))
-        xml = ET.tostring(element, encoding="unicode")
+        xml = ET.tostring(wire_element, encoding="unicode")
         self.update(
             "declare variable $db external; declare variable $path external; "
             "declare variable $xml external; db:put($db, parse-xml($xml), $path)",
@@ -168,14 +184,14 @@ class BaseXDB:
         expected = STORAGE_ROOTS.get(collection)
         if expected and candidate.tag not in expected:
             raise ValueError(f"Erreur de structure (XSD stockage) : racine attendue {expected}, reçue {candidate.tag}.")
+        wire_candidate = to_french(candidate, preserve_meta=collection == "meta")
         schema_name = STORAGE_SCHEMAS.get(collection)
         if schema_name:
-            schema_file = config.SCHEMA_DIR / "storage" / schema_name
-            schema = xmlschema.XMLSchema(str(schema_file), base_url=str(config.ROOT), allow="local", defuse="always")
-            if not schema.is_valid(candidate):
-                errors = list(schema.iter_errors(candidate))[:3]
+            schema = _storage_schema(schema_name)
+            if not schema.is_valid(wire_candidate):
+                errors = list(schema.iter_errors(wire_candidate))[:3]
                 raise ValueError("Erreur de structure (XSD stockage) : " + "; ".join(e.reason or str(e) for e in errors))
-        xml = ET.tostring(candidate, encoding="unicode")
+        xml = ET.tostring(wire_candidate, encoding="unicode")
         result = self.query(
             'declare namespace update="http://basex.org/modules/update"; '
             "declare variable $db external; declare variable $collection external; declare variable $xml external; "
@@ -247,6 +263,20 @@ class BaseXDB:
                             "insert node <seq name='{$name}' next='1'/> "
                             "into db:get($db, 'meta/sequences.xml')/sequences",
                             db=database_name, name=name)
+            if sequences.get("xmlNamesVersion") != "fr-v3":
+                # Convertir les documents déjà présents depuis les noms historiques
+                # anglais vers le vocabulaire XML français, sans modifier leurs IDs.
+                paths = db.query("declare variable $db external; db:list($db)", db=database_name)
+                for path in paths:
+                    collection, _, filename = path.partition("/")
+                    if collection not in STORAGE_SCHEMAS or collection == "meta" or not filename:
+                        continue
+                    identifier = filename[:-4] if filename.endswith(".xml") else filename
+                    document = db.get(collection, identifier)
+                    if document is not None:
+                        db.put(collection, identifier, document)
+                sequences.set("xmlNamesVersion", "fr-v3")
+                db.put("meta", "sequences", sequences)
             db.update(
                 'declare variable $db external; '
                 "for $seq in db:get($db, 'meta/sequences.xml')/sequences/seq "
@@ -281,15 +311,15 @@ COLLECTIONS = (
     "xml_exchanges", "settings", "audit", "ai_conversations", "ai_messages",
 )
 STORAGE_SCHEMAS = {
-    "meta": "sequences.xsd", "users": "users.xsd", "sessions": "sessions.xsd",
-    "settings": "settings.xsd", "orchards": "orchards.xsd", "varieties": "varieties.xsd",
-    "registration_requests": "records.xsd", "harvests": "records.xsd",
-    "harvest_history": "records.xsd", "alerts": "records.xsd", "alert_history": "records.xsd",
-    "tours": "records.xsd", "resources": "resources.xsd", "resource_blocks": "records.xsd",
-    "harvest_entries": "records.xsd", "deliveries": "records.xsd", "mills": "records.xsd",
-    "weather_measurements": "records.xsd", "maturity_measurements": "records.xsd",
-    "notifications": "records.xsd", "xml_exchanges": "records.xsd", "audit": "records.xsd",
-    "ai_conversations": "records.xsd", "ai_messages": "records.xsd",
+    "meta": "sequences.xsd", "users": "utilisateurs.xsd", "sessions": "sessions.xsd",
+    "settings": "parametres.xsd", "orchards": "vergers.xsd", "varieties": "varietes.xsd",
+    "registration_requests": "enregistrements.xsd", "harvests": "enregistrements.xsd",
+    "harvest_history": "enregistrements.xsd", "alerts": "enregistrements.xsd", "alert_history": "enregistrements.xsd",
+    "tours": "enregistrements.xsd", "resources": "ressources.xsd", "resource_blocks": "enregistrements.xsd",
+    "harvest_entries": "enregistrements.xsd", "deliveries": "enregistrements.xsd", "mills": "enregistrements.xsd",
+    "weather_measurements": "enregistrements.xsd", "maturity_measurements": "enregistrements.xsd",
+    "notifications": "enregistrements.xsd", "xml_exchanges": "enregistrements.xsd", "audit": "enregistrements.xsd",
+    "ai_conversations": "enregistrements.xsd", "ai_messages": "enregistrements.xsd",
 }
 STORAGE_ROOTS = {
     "meta": {"sequences"}, "users": {"user"}, "sessions": {"session"},

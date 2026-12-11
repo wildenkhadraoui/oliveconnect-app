@@ -93,11 +93,11 @@ Utiliser le compte de l’acteur indiqué, réaliser les actions nominales du do
 | 32 | Informations générales — visiteur | Consulter présentation, rôles et contact sans connexion. | Vérifier qu’aucune information privée de propriétaire n’est affichée. |
 | 33 | Aide en ligne — visiteur/utilisateur | Poser une question sur l’inscription ou démarrer la visite guidée. | Couper l’accès IA/configuration; les guides écrits doivent rester accessibles. |
 | 34 | Tableau de bord — profils connectés | Voir indicateurs; Alaa choisit la période et exporte le bilan. | Sélectionner une période vide; vérifier le message d’absence de données. |
-| 35 | Valider XML par XSD — Wilden/Alaa | Dans Échanges XML, coller `samples/harvest.xml` et valider type `harvest`. | Retirer un attribut obligatoire ou changer `type="planned"` en valeur inconnue. |
-| 36 | Importer référentiels XML — Wilden | Importer `samples/references.xml` dans la base de démonstration si aucun code conflictuel; vérifier variété, verger, ressources et pressoir. | Courriel propriétaire absent, code ressource dupliqué ou XML non conforme. |
-| 37 | Fournir météo XML — service simulé | Importer `samples/weather.xml` pour le verger de démonstration. | Température/pluie invalide ou référence du verger inconnue. |
-| 38 | Fournir maturité XML — capteur simulé | Importer `samples/maturity.xml`; contrôler le score actualisé sur la carte. | Score supérieur à 1 ou date XML incorrecte. |
-| 39 | Fournir capacité XML — système du pressoir simulé | Importer `samples/capacity.xml`; voir la capacité et sa période. | Date de fin antérieure à la date de début. |
+| 35 | Valider XML par XSD — Wilden/Alaa | Dans Échanges XML, coller `samples/recolte.xml` et valider type `harvest`. | Retirer un attribut obligatoire ou changer `type="planned"` en valeur inconnue. |
+| 36 | Importer référentiels XML — Wilden | Importer `samples/referentiels.xml` dans la base de démonstration si aucun code conflictuel; vérifier variété, verger, ressources et pressoir. | Courriel propriétaire absent, code ressource dupliqué ou XML non conforme. |
+| 37 | Fournir météo XML — service simulé | Importer `samples/meteo.xml` pour le verger de démonstration. | Température/pluie invalide ou référence du verger inconnue. |
+| 38 | Fournir maturité XML — capteur simulé | Importer `samples/maturite.xml`; contrôler le score actualisé sur la carte. | Score supérieur à 1 ou date XML incorrecte. |
+| 39 | Fournir capacité XML — système du pressoir simulé | Importer `samples/capacite.xml`; voir la capacité et sa période. | Date de fin antérieure à la date de début. |
 | 40 | Superviser échanges XML — Wilden | Ouvrir journaux; vérifier imports, validations et exports déjà préparés. | Sélectionner `DÉMO references-retry.xml` et utiliser Relancer après vérification du propriétaire et des données. |
 | 41 | Paramétrer le système — Wilden | Modifier seuil de maturité, verrouillage de connexion et rétention des notifications. | Valeur hors limites ou type de paramètre non autorisé. |
 
@@ -105,12 +105,12 @@ Utiliser le compte de l’acteur indiqué, réaliser les actions nominales du do
 
 | Fichier | Schéma | Usage |
 |---|---|---|
-| `samples/references.xml` | `schemas/references.xsd` | Référentiels, verger, parcelles, ressources et pressoir |
-| `samples/weather.xml` | `schemas/weather.xsd` | Pluie et température |
-| `samples/maturity.xml` | `schemas/maturity.xsd` | Score de maturité |
-| `samples/capacity.xml` | `schemas/capacity.xsd` | Capacité du moulin |
-| `samples/harvest.xml` | `schemas/harvest.xsd` | Validation XML de demande de récolte |
-| `samples/alert.xml` | `schemas/alert.xsd` | Validation XML d’alerte verger |
-| `samples/report.xml` | `schemas/report.xsd` | Exemple de bilan exporté |
+| `samples/referentiels.xml` | `schemas/referentiels.xsd` | Référentiels, verger, parcelles, ressources et pressoir |
+| `samples/meteo.xml` | `schemas/meteo.xsd` | Pluie et température |
+| `samples/maturite.xml` | `schemas/maturite.xsd` | Score de maturité |
+| `samples/capacite.xml` | `schemas/capacite.xsd` | Capacité du moulin |
+| `samples/recolte.xml` | `schemas/recolte.xsd` | Validation XML de demande de récolte |
+| `samples/alerte.xml` | `schemas/alerte.xsd` | Validation XML d’alerte verger |
+| `samples/bilan-campagne.xml` | `schemas/bilan-campagne.xsd` | Exemple de bilan exporté |
 
 `tests/test_workflows.py` et `tests/test_usecase_matrix.py` exercent également les variantes nominales et alternatives au niveau API. Les appels à l’IA y sont simulés; l’authentification et les autorisations sont vérifiées avec des comptes temporaires.

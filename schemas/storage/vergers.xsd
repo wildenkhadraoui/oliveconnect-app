@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Stockage Verger: le type reprend le Verger d'échange et ajoute ses champs internes.</xs:documentation>
+  </xs:annotation>
+  <xs:include schemaLocation="../referentiels.xsd" />
+  <xs:element name="verger" type="VergerStockeType" />
+  <xs:complexType name="VergerStockeType">
+    <xs:complexContent>
+      <xs:extension base="VergerType">
+        <xs:attribute name="proprietaireId" type="xs:positiveInteger" use="required" />
+        <xs:attribute name="scoreMaturite" type="RatioEntreZeroEtUnType" />
+        <xs:attribute name="dateCreation" type="xs:dateTime" />
+        <xs:attribute name="dateModification" type="xs:dateTime" />
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+</xs:schema>

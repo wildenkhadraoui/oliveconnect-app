@@ -9,6 +9,7 @@ import xmlschema
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend import models
+from backend.xml_names import VALUES_FR
 
 NS = {"xs": "http://www.w3.org/2001/XMLSchema"}
 
@@ -48,7 +49,7 @@ class UMLXmlAlignmentTests(unittest.TestCase):
                 self.assertIn(type_name, xsd_types)
 
     def test_python_enumerations_match_common_xsd_values(self):
-        root = ET.parse(ROOT / "schemas" / "common.xsd").getroot()
+        root = ET.parse(ROOT / "schemas" / "commun.xsd").getroot()
         xsd_enums = {
             node.get("name"): {item.get("value") for item in node.findall(".//xs:enumeration", NS)}
             for node in root.findall("xs:simpleType", NS)
@@ -58,13 +59,13 @@ class UMLXmlAlignmentTests(unittest.TestCase):
             with self.subTest(enum=name):
                 python_enum = getattr(models, name)
                 self.assertTrue(issubclass(python_enum, Enum))
-                self.assertEqual({item.value for item in python_enum}, values)
+                self.assertEqual({VALUES_FR.get(item.value, item.value) for item in python_enum}, values)
 
     def test_alert_longitude_uses_longitude_range(self):
-        root = ET.parse(ROOT / "schemas" / "alert.xsd").getroot()
+        root = ET.parse(ROOT / "schemas" / "alerte.xsd").getroot()
         alert_type = next(node for node in root.findall("xs:complexType", NS) if node.get("name") == "AlerteType")
         longitude = next(node for node in alert_type.findall("xs:attribute", NS) if node.get("name") == "longitude")
-        self.assertEqual(longitude.get("type"), "longitudeType")
+        self.assertEqual(longitude.get("type"), "LongitudeType")
 
 
 if __name__ == "__main__":

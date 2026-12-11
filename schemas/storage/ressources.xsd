@@ -1,0 +1,39 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>Types Ressource stockés; chaque sous-type reprend son type d'échange et ajoute la clé technique.</xs:documentation>
+  </xs:annotation>
+  <xs:include schemaLocation="../referentiels.xsd" />
+  <xs:element name="ouvrier" type="OuvrierStockeType" />
+  <xs:element name="tracteur" type="TracteurStockeType" />
+  <xs:element name="benne" type="BenneStockeeType" />
+  <xs:element name="equipement" type="EquipementStockeType" />
+  <xs:complexType name="OuvrierStockeType">
+    <xs:complexContent>
+      <xs:extension base="OuvrierType">
+        <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="TracteurStockeType">
+    <xs:complexContent>
+      <xs:extension base="TracteurType">
+        <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="BenneStockeeType">
+    <xs:complexContent>
+      <xs:extension base="BenneType">
+        <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="EquipementStockeType">
+    <xs:complexContent>
+      <xs:extension base="EquipementType">
+        <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+</xs:schema>

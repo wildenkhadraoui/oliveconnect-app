@@ -1,0 +1,90 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:include schemaLocation="referentiels.xsd" />
+  <xs:include schemaLocation="recolte.xsd" />
+  <xs:complexType name="AffectationType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Affectation, balise XML affectation, composée dans tournee; dateDébut→dateDebut, dateFin→dateFin, ressource→ressourceRef.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="ressourceRef" type="CodeType" use="required" />
+    <xs:attribute name="quantite" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="dateDebut" type="xs:date" />
+    <xs:attribute name="dateFin" type="xs:date" />
+  </xs:complexType>
+  <xs:complexType name="TourneeType">
+    <xs:annotation>
+      <xs:documentation>Classe UML Tournée, balise XML tournee; date→datePlanifiee, statut→statut; récoltes et affectations sont incluses/référencées.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="referenceRecolte" minOccurs="1" maxOccurs="unbounded" type="ReferenceRecolteType" />
+      <xs:element name="affectation" type="AffectationType" minOccurs="1" maxOccurs="unbounded" />
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:positiveInteger" use="required" />
+    <xs:attribute name="datePlanifiee" type="xs:date" use="required" />
+    <xs:attribute name="statut" type="StatutTourneeEnum" use="required" />
+    <xs:attribute name="chefEquipe" type="xs:string" />
+  </xs:complexType>
+  <xs:complexType name="ReferenceRecolteType">
+    <xs:annotation>
+      <xs:documentation>Structure XML referenceRecolte; référence une récolte par son identifiant.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="reference" type="xs:positiveInteger" use="required" />
+  </xs:complexType>
+  <xs:complexType name="VergersPlanifiesType">
+    <xs:sequence>
+      <xs:element name="verger" type="VergerType" minOccurs="1" maxOccurs="unbounded" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="RecoltesPlanifieesType">
+    <xs:sequence>
+      <xs:element name="recolte" type="RecolteType" minOccurs="1" maxOccurs="unbounded" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="ListeTourneesType">
+    <xs:sequence>
+      <xs:element name="tournee" type="TourneeType" minOccurs="0" maxOccurs="unbounded" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="PlanTourneesType">
+    <xs:annotation>
+      <xs:documentation>Document UML de planification : vergers, récoltes, ressources et tournées.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="vergers" type="VergersPlanifiesType" />
+      <xs:element name="recoltes" type="RecoltesPlanifieesType" />
+      <xs:element name="ressources" type="ListeRessourcesType" />
+      <xs:element name="tournees" type="ListeTourneesType" />
+    </xs:sequence>
+    <xs:attribute name="dateGeneration" type="xs:dateTime" use="required" />
+  </xs:complexType>
+  <xs:element name="planTournees" type="PlanTourneesType">
+    <xs:key name="cleVerger">
+      <xs:selector xpath="vergers/verger" />
+      <xs:field xpath="@id" />
+    </xs:key>
+    <xs:key name="cleRecolte">
+      <xs:selector xpath="recoltes/recolte" />
+      <xs:field xpath="@id" />
+    </xs:key>
+    <xs:key name="cleRessource">
+      <xs:selector xpath="ressources/*" />
+      <xs:field xpath="@code" />
+    </xs:key>
+    <xs:key name="cleTournee">
+      <xs:selector xpath="tournees/tournee" />
+      <xs:field xpath="@id" />
+    </xs:key>
+    <xs:keyref name="refVergerRecolte" refer="cleVerger">
+      <xs:selector xpath="recoltes/recolte" />
+      <xs:field xpath="@vergerRef" />
+    </xs:keyref>
+    <xs:keyref name="refRecolteTournee" refer="cleRecolte">
+      <xs:selector xpath="tournees/tournee/referenceRecolte" />
+      <xs:field xpath="@reference" />
+    </xs:keyref>
+    <xs:keyref name="refRessourceAffectation" refer="cleRessource">
+      <xs:selector xpath="tournees/tournee/affectation" />
+      <xs:field xpath="@ressourceRef" />
+    </xs:keyref>
+  </xs:element>
+</xs:schema>

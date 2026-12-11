@@ -129,7 +129,8 @@ class BaseXIdentityStore:
     def log_xml_exchange(self, *, direction, kind, filename, status, message,
                          actor_id=None, payload=None, retry_of=None):
         attrs = {"direction": direction, "kind": kind, "filename": filename or "",
-                 "status": status, "message": (message or "")[:1000]}
+                 "status": status, "message": (message or "")[:1000],
+                 "createdAt": datetime.now().astimezone().isoformat()}
         if actor_id is not None: attrs["actorId"] = str(int(actor_id))
         if retry_of is not None: attrs["retryOf"] = str(int(retry_of))
         node = ET.Element("xmlExchange", attrs)

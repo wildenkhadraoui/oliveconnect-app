@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import uuid
 import time
+from datetime import datetime, timezone
 from unittest.mock import patch
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -891,6 +892,60 @@ class BaseXStorageTests(unittest.TestCase):
                 self.assertEqual(len(db.find("mills")),3)
                 logs=db.find("xml_exchanges")
                 self.assertEqual(sum(node.get("status")=="success" for node in logs),15)
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_report_export_formats_small_decimals_as_valid_xsd_decimal(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin = BaseXIdentityStore().create_user(name="Admin", email="admin@example.test",
+                password_hash="h", salt="s", role="admin")
+            metrics = {"yield_kg_ha": 3.8e-5, "average_delay_hours": 3.8e-5,
+                "bin_fill_percent": 3.8e-5, "start_date": None,
+                "end_date": "2026-12-11", "period": "all"}
+            with patch.object(BaseXDomainStore, "performance_metrics", return_value=metrics):
+                result = api.handle("POST", "/api/xml/export/report", {}, {"period": "all"}, {},
+                    {"id": admin["id"], "role": "admin"}, "")
+            root = xml_service.validate_xml("report", result["xml"])
+            self.assertEqual(root.findtext("yieldKgPerHa"), "0.000038")
+            self.assertEqual(root.findtext("averageTourDurationHours"), "0.000038")
+            self.assertEqual(root.findtext("binFillPercent"), "0.000038")
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_alert_consistency_maps_stored_alert_type_to_exchange_type(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            admin = BaseXIdentityStore().create_user(name="Admin", email="admin@example.test",
+                password_hash="h", salt="s", role="admin")
+            alert = ET.Element("orchardAlert", {"id": "1", "orchardId": "1",
+                "alertType": "ravageurs", "status": "new", "description": "Test",
+                "latitude": "34.62", "longitude": "10.28",
+                "createdAt": datetime.now(timezone.utc).isoformat()})
+            with BaseXDB(db_name=self.db_name) as db:
+                db.put("alerts", 1, alert)
+            result = api.handle("GET", "/api/xml/consistency", {}, {}, {},
+                {"id": admin["id"], "role": "admin"}, "")
+            alert_result = next(item for item in result if item["kind"] == "alert")
+            self.assertTrue(alert_result["valide"], alert_result["message"])
+            self.assertTrue(alert_result["identiques"], alert_result["message"])
+        finally:
+            config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
+
+    def test_xml_exchange_log_stores_timestamp_for_ordering(self):
+        old_backend, old_db, old_demo = config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE
+        config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = "basex", self.db_name, False
+        try:
+            store = BaseXIdentityStore()
+            exchange_id = store.log_xml_exchange(direction="validation", kind="harvest",
+                filename="harvest.xml", status="success", message="Test valide.")
+            with BaseXDB(db_name=self.db_name) as db:
+                saved = db.get("xml_exchanges", exchange_id)
+            self.assertIsNotNone(saved.get("createdAt"))
+            self.assertIsNotNone(datetime.fromisoformat(saved.get("createdAt")))
+            self.assertTrue(store.xml_exchanges()[0]["created_at"])
         finally:
             config.STORAGE_BACKEND, config.BASEX_DB, config.DEMO_MODE = old_backend, old_db, old_demo
 

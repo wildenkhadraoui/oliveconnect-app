@@ -1,6 +1,7 @@
 import json, math, os, re, secrets, ssl, sys, urllib.request, urllib.error, uuid, sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from . import config, database, security, xml_service, simulators, models
@@ -1807,7 +1808,10 @@ def handle(method,path,query,body,headers,user,token):
                 "averageTourDurationHours":metrics["average_delay_hours"] or 0,
                 "binFillPercent":metrics["bin_fill_percent"] or 0})
             root=xml_service.etree.Element("campaignReport")
-            for key,value in vals.items(): xml_service.etree.SubElement(root,key).text=str(value)
+            for key,value in vals.items():
+                # XSD xs:decimal n'accepte pas la notation scientifique des petits float Python.
+                text=format(Decimal(str(value)), "f") if isinstance(value, float) else str(value)
+                xml_service.etree.SubElement(root,key).text=text
             if metrics["start_date"]: root.set("periodStart",metrics["start_date"])
             root.set("periodEnd",metrics["end_date"]); root.set("period",metrics["period"])
             xml=xml_service.serialiser(models.XMLObject.from_xml(root),"report")
@@ -1866,7 +1870,8 @@ def handle(method,path,query,body,headers,user,token):
                             total=total_h
                         else:
                             root=xml_service.etree.Element("orchardAlert",{"id":node.get("id"),
-                                "orchardRef":node.get("orchardId"),"type":node.get("type"),
+                                "orchardRef":node.get("orchardId"),
+                                "type":node.get("alertType") or node.get("type"),
                                 "status":node.get("status"),"description":node.get("description"),
                                 "latitude":node.get("latitude"),"longitude":node.get("longitude"),
                                 "createdAt":node.get("createdAt")})

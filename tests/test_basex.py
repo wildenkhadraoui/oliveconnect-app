@@ -62,6 +62,22 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(db.next_id("users"), 1)
             self.assertEqual(db.next_id("users"), 2)
 
+    def test_initialize_repairs_sequence_behind_existing_documents(self):
+        with BaseXDB(db_name=self.db_name) as db:
+            for identifier, code in ((2, "BIN-OLD-02"), (5, "BIN-OLD-05")):
+                db.put("resources", code, ET.Element("bin", {
+                    "id": str(identifier), "code": code, "name": code,
+                    "capacityKg": "800", "quantity": "1", "state": "available",
+                    "active": "true",
+                }))
+
+        BaseXDB.initialize(self.db_name)
+        with BaseXDB(db_name=self.db_name) as db:
+            sequences = db.get("meta", "sequences")
+            resources = next(node for node in sequences.findall("seq") if node.get("name") == "resources")
+            self.assertEqual(resources.get("next"), "6")
+            self.assertEqual(db.next_id("resources"), 6)
+
     def test_database_initialize_uses_basex_without_creating_sqlite(self):
         old_backend= config.STORAGE_BACKEND
         config.STORAGE_BACKEND="basex"
@@ -99,6 +115,34 @@ class BaseXStorageTests(unittest.TestCase):
             saved = db.get("resources", "WRK-3")
             self.assertEqual(saved.tag, "worker")
             self.assertEqual(saved.get("id"), "3")
+
+    def test_new_resource_with_stale_sequence_can_be_assigned_to_tour(self):
+        with BaseXDB(db_name=self.db_name) as db:
+            for identifier, code in ((2, "BIN-OLD-02"), (5, "BIN-OLD-05")):
+                db.put("resources", code, ET.Element("bin", {
+                    "id": str(identifier), "code": code, "name": code,
+                    "capacityKg": "800", "quantity": "1", "state": "available",
+                    "active": "true",
+                }))
+            db.put("tours", 1, ET.Element("tour", {
+                "id": "1", "scheduledDate": "2099-01-01", "status": "planned",
+            }))
+
+        store = BaseXDomainStore(database=BaseXDB(db_name=self.db_name))
+        with patch.object(BaseXIdentityStore, "log_audit"):
+            created = store.create_resource(
+                kind="bin", code="BIN-NEW-06", name="Benne nouvelle",
+                capacity_kg=800, quantity=1, state="available", actor_id=1,
+            )
+            self.assertEqual(created["id"], 6)
+            assigned = store.assign_resources(
+                1, [{"resource_id": created["id"], "quantity": 1}], actor_id=1,
+            )
+
+        self.assertEqual(assigned, {"tour_id": 1, "count": 1})
+        with BaseXDB(db_name=self.db_name) as db:
+            self.assertEqual(db.find("resources", code="BIN-NEW-06")[0].get("id"), "6")
+            self.assertEqual(db.get("tours", 1).find("assignment").get("resourceRef"), "BIN-NEW-06")
 
     def test_repository_round_trips_python_records(self):
         with BaseXDB(db_name=self.db_name) as db:
@@ -789,7 +833,7 @@ class BaseXStorageTests(unittest.TestCase):
         try:
             admin=BaseXIdentityStore().create_user(name="Admin",email="admin@example.test",
                 password_hash="h",salt="s",role="admin")
-            BaseXIdentityStore().create_user(name="Farmer",email="farmer@example.test",
+            BaseXIdentityStore().create_user(name="Farmer",email="rahma@example.demo",
                 password_hash="h",salt="s",role="farmer")
             actor={"id":admin["id"],"role":"admin"}
             root=Path(__file__).resolve().parents[1]
@@ -811,7 +855,7 @@ class BaseXStorageTests(unittest.TestCase):
             self.assertEqual(import_sample("harvest","harvest.xml")["imported"],1)
             self.assertEqual(import_sample("alert","alert.xml")["imported"],1)
             tour_xml=("<tourPlan generatedAt=\"2026-12-10T08:00:00Z\"><orchards><orchard id=\"1\" "
-                "name=\"Verger de démonstration\" ownerEmail=\"farmer@example.test\" latitude=\"34.73\" "
+                "name=\"Verger de démonstration\" ownerEmail=\"rahma@example.demo\" latitude=\"34.73\" "
                 "longitude=\"10.76\" areaHa=\"2.5\" variety=\"Chemlali\"><plots><plot number=\"P1\" "
                 "areaHa=\"2.5\" variety=\"Chemlali\" treeCount=\"90\"/></plots></orchard></orchards><harvests>"
                 "<harvest id=\"101\" orchardRef=\"1\" type=\"planned\" status=\"pending_review\" "

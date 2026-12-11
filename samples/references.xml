@@ -4,7 +4,7 @@
     <variety name="Chemlali" optimalMaturity="0.84"/>
   </varieties>
   <orchards>
-    <orchard name="Verger de démonstration" ownerEmail="farmer@example.test"
+    <orchard name="Verger de démonstration" ownerEmail="rahma@example.demo"
       latitude="34.73" longitude="10.76" areaHa="2.5" variety="Chemlali"
       treeCount="120" publiclyVisible="true" status="available">
       <plots>

@@ -180,7 +180,11 @@ class BaseXDB:
             'declare namespace update="http://basex.org/modules/update"; '
             "declare variable $db external; declare variable $collection external; declare variable $xml external; "
             "let $sequence := db:get($db, 'meta/sequences.xml')/sequences/seq[@name=$collection] "
-            "let $id := xs:integer($sequence/@next) "
+            "let $max-id := max(for $node in db:get($db, $collection)/* "
+            f"where $node/@{id_attribute} castable as xs:integer "
+            f"return xs:integer($node/@{id_attribute})) "
+            "let $id := max((xs:integer($sequence/@next), "
+            "if(exists($max-id)) then $max-id + 1 else 1)) "
             f"let $stored := copy $copy := parse-xml($xml)/* modify replace value of node $copy/@{id_attribute} with $id return $copy "
             "return (replace value of node $sequence/@next with $id + 1, "
             "db:put($db, $stored, concat($collection, '/', $id, '.xml')), update:output($id))",
@@ -199,8 +203,10 @@ class BaseXDB:
             'declare namespace update="http://basex.org/modules/update"; '
             "declare variable $db external; declare variable $name external; "
             "let $seq := db:get($db, 'meta/sequences.xml')/sequences/seq[@name = $name] "
-            "return (replace value of node $seq/@next with xs:integer($seq/@next) + 1, "
-            "update:output(xs:integer($seq/@next)))",
+            "let $max-id := max(for $node in db:get($db, $name)/* "
+            "where $node/@id castable as xs:integer return xs:integer($node/@id)) "
+            "let $id := max((xs:integer($seq/@next), if(exists($max-id)) then $max-id + 1 else 1)) "
+            "return (replace value of node $seq/@next with $id + 1, update:output($id))",
             db=self.db_name, name=collection)
         return int(values[-1])
 
@@ -241,6 +247,17 @@ class BaseXDB:
                             "insert node <seq name='{$name}' next='1'/> "
                             "into db:get($db, 'meta/sequences.xml')/sequences",
                             db=database_name, name=name)
+            db.update(
+                'declare variable $db external; '
+                "for $seq in db:get($db, 'meta/sequences.xml')/sequences/seq "
+                "let $name := string($seq/@name) "
+                "let $max-id := max(for $node in db:get($db, $name)/* "
+                "where $node/@id castable as xs:integer return xs:integer($node/@id)) "
+                "let $minimum := max((1, if(exists($max-id)) then $max-id + 1 else 1)) "
+                "where xs:integer($seq/@next) lt $minimum "
+                "return replace value of node $seq/@next with $minimum",
+                db=database_name,
+            )
             if db.get("settings", "settings") is None:
                 settings = ET.Element("settings")
                 defaults = {
